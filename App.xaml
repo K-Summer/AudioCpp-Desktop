@@ -1,7 +1,7 @@
+<!-- 不使用 StartupUri：由 App.OnStartup 完成单实例检查后再创建主窗口 -->
 <Application x:Class="AudioCppDesktop.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             StartupUri="MainWindow.xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <SolidColorBrush x:Key="BgMain" Color="#F5F7FA"/>
         <SolidColorBrush x:Key="BgCard" Color="#FFFFFF"/>

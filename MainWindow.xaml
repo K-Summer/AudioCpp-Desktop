@@ -80,12 +80,15 @@
                         <Border Grid.Column="0" Style="{StaticResource CardBorder}">
                             <StackPanel>
                                 <TextBlock x:Name="LblServerSettings" Text="服务运行参数" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10"/>
+                                <!-- 服务设置：新增 TTS/ASR 独立常驻上限与空闲卸载时间 -->
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="125"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="34"/>
+                                        <RowDefinition Height="34"/>
                                         <RowDefinition Height="34"/>
                                         <RowDefinition Height="34"/>
                                         <RowDefinition Height="34"/>
@@ -101,13 +104,25 @@
                                     <TextBlock x:Name="LblPort" Grid.Row="1" Grid.Column="0" Text="监听端口：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
                                     <TextBox x:Name="TxtPort" Grid.Row="1" Grid.Column="1" Height="28" VerticalContentAlignment="Center" Padding="6,0" Text="18080" LostFocus="SettingsInput_LostFocus"/>
 
-                                    <TextBlock x:Name="LblMaxModels" Grid.Row="2" Grid.Column="0" Text="最大常驻模型：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
+                                    <TextBlock x:Name="LblMaxTtsModels" Grid.Row="2" Grid.Column="0" Text="TTS 最大常驻：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
                                     <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBox x:Name="TxtMaxModels" Width="60" Height="28" VerticalContentAlignment="Center" Padding="6,0" Text="1" LostFocus="SettingsInput_LostFocus"/>
-                                        <TextBlock x:Name="LblMaxModelsHint" Text="（建议 1，切换大模型自动释放显存）" FontSize="11.5" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        <TextBox x:Name="TxtMaxTtsModels" Width="50" Height="28" VerticalContentAlignment="Center" Padding="6,0" Text="1" LostFocus="SettingsInput_LostFocus"/>
+                                        <TextBlock x:Name="LblMaxTtsHint" Text="（0=不限，建议 1）" FontSize="11.5" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                     </StackPanel>
 
-                                    <CheckBox x:Name="ChkMinimizeToTray" Grid.Row="3" Grid.ColumnSpan="2" Content="关闭窗口时最小化到系统托盘（服务继续在后台运行）"
+                                    <TextBlock x:Name="LblMaxAsrModels" Grid.Row="3" Grid.Column="0" Text="ASR 最大常驻：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
+                                    <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBox x:Name="TxtMaxAsrModels" Width="50" Height="28" VerticalContentAlignment="Center" Padding="6,0" Text="1" LostFocus="SettingsInput_LostFocus"/>
+                                        <TextBlock x:Name="LblMaxAsrHint" Text="（0=不限，建议 1）" FontSize="11.5" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                    </StackPanel>
+
+                                    <TextBlock x:Name="LblIdleUnload" Grid.Row="4" Grid.Column="0" Text="空闲卸载(分钟)：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
+                                    <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBox x:Name="TxtIdleUnloadMinutes" Width="50" Height="28" VerticalContentAlignment="Center" Padding="6,0" Text="5" LostFocus="SettingsInput_LostFocus"/>
+                                        <TextBlock x:Name="LblIdleUnloadHint" Text="（空闲后释放显存，0=不卸载）" FontSize="11.5" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                    </StackPanel>
+
+                                    <CheckBox x:Name="ChkMinimizeToTray" Grid.Row="5" Grid.ColumnSpan="2" Content="关闭窗口时最小化到系统托盘（服务继续在后台运行）"
                                               IsChecked="True" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" Click="SettingsInput_Changed"/>
                                 </Grid>
                             </StackPanel>
@@ -140,7 +155,7 @@
                                         <DataTemplate>
                                             <Button Content="{Binding Id}" Tag="{Binding Id}" Style="{StaticResource SecondaryButton}"
                                                     Padding="10,4" Margin="0,0,6,6" FontFamily="Consolas" FontSize="12"
-                                                    ToolTip="{Binding FileName}" Click="CopyModelId_Click"/>
+                                                    ToolTip="{Binding ChipToolTip}" Click="CopyModelId_Click"/>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
@@ -197,14 +212,16 @@
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock x:Name="LblDlSource" Text="下载源：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0"/>
-                                <ComboBox x:Name="CmbDownloadSource" Width="250" Height="30" VerticalContentAlignment="Center" SelectionChanged="SettingsInput_Changed">
+                                <ComboBox x:Name="CmbDownloadSource" Width="290" Height="30" VerticalContentAlignment="Center" SelectionChanged="SettingsInput_Changed">
                                     <ComboBoxItem x:Name="CbiMs" Content="魔搭 ModelScope 国内镜像（推荐）" Tag="modelscope"/>
+                                    <ComboBoxItem x:Name="CbiMirror" Content="HuggingFace 国内加速镜像 (hf-mirror.com，完整目录)" Tag="hfmirror"/>
                                     <ComboBoxItem x:Name="CbiHf" Content="HuggingFace 官方源（海外直连）" Tag="huggingface"/>
                                 </ComboBox>
                                 <TextBlock x:Name="ModelsDirText" Margin="12,0,0,0" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="250"/>
@@ -216,35 +233,182 @@
                             </StackPanel>
                         </DockPanel>
 
-                        <DataGrid x:Name="ModelsGrid" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
-                                  IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
-                                  RowHeight="46" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn x:Name="ColModelName" Header="模型名称" Binding="{Binding DisplayName}" Width="165"/>
-                                <DataGridTextColumn x:Name="ColModelId" Header="模型 ID" Binding="{Binding ModelId}" Width="105"/>
-                                <DataGridTextColumn x:Name="ColModelSize" Header="大小" Binding="{Binding SizeLabel}" Width="75"/>
-                                <DataGridTextColumn x:Name="ColModelPromptReq" Header="参考文本要求" Binding="{Binding PromptTextRequirement}" Width="115"/>
-                                <DataGridTextColumn x:Name="ColModelDesc" Header="特点说明" Binding="{Binding Description}" Width="*"/>
-                                <DataGridTemplateColumn x:Name="ColModelStatus" Header="状态 / 进度" Width="220">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <StackPanel VerticalAlignment="Center" Margin="4,0">
-                                                <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
-                                                <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Height="6" Margin="0,3,0,0"/>
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                                <DataGridTemplateColumn x:Name="ColModelAction" Header="操作" Width="95">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
-                                                    Style="{StaticResource SecondaryButton}" Click="ModelAction_Click"/>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                            </DataGrid.Columns>
-                        </DataGrid>
+                        <DockPanel Grid.Row="1" Margin="0,0,0,10">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblModelSearch" Text="搜索模型：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0"/>
+                                <!-- 模型筛选栏：下载源、搜索、默认版本、语言分类与参考类型 -->
+                                <TextBox x:Name="TxtModelSearch" Width="160" Height="28" VerticalContentAlignment="Center" Padding="8,0" TextChanged="ModelSearch_Changed"/>
+                                <CheckBox x:Name="ChkDefaultOnly" Content="仅显示默认版本" IsChecked="True" Margin="10,0,0,0" VerticalAlignment="Center" Checked="CatalogFilter_Changed" Unchecked="CatalogFilter_Changed"/>
+                                <TextBlock x:Name="LblLanguageFilter" Text="语言分类：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="12,0,0,0"/>
+                                <ComboBox x:Name="CmbLanguageFilter" Width="130" Height="28" VerticalContentAlignment="Center" Margin="5,0,0,0" SelectionChanged="CatalogFilter_Changed">
+                                    <ComboBoxItem x:Name="CbiLangAll" Tag="all" Content="全部语言" IsSelected="True"/>
+                                    <ComboBoxItem x:Name="CbiLangZh" Tag="zh" Content="支持中文"/>
+                                    <ComboBoxItem x:Name="CbiLangEn" Tag="en" Content="支持英文"/>
+                                    <ComboBoxItem x:Name="CbiLangMulti" Tag="multi" Content="多语言 (3+)"/>
+                                    <ComboBoxItem x:Name="CbiLangOther" Tag="other" Content="仅其他语言"/>
+                                    <ComboBoxItem x:Name="CbiLangAuto" Tag="auto" Content="自动识别"/>
+                                </ComboBox>
+                                <TextBlock x:Name="LblReferenceFilter" Text="参考类型：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="12,0,0,0"/>
+                                <ComboBox x:Name="CmbReferenceFilter" Width="135" Height="28" VerticalContentAlignment="Center" Margin="5,0,0,0" SelectionChanged="CatalogFilter_Changed">
+                                    <ComboBoxItem x:Name="CbiRefAll" Tag="all" Content="全部参考类型" IsSelected="True"/>
+                                    <ComboBoxItem x:Name="CbiRefCross" Tag="cross" Content="跨语种克隆"/>
+                                    <ComboBoxItem x:Name="CbiRefClone" Tag="clone" Content="参考音频克隆"/>
+                                    <ComboBoxItem x:Name="CbiRefBuiltin" Tag="builtin" Content="内置音色"/>
+                                    <ComboBoxItem x:Name="CbiRefDesign" Tag="design" Content="声音设计"/>
+                                    <ComboBoxItem x:Name="CbiRefNone" Tag="none" Content="无参考音色"/>
+                                </ComboBox>
+                            </StackPanel>
+                            <TextBlock x:Name="TxtCatalogStatus" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                       FontSize="12" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
+                        </DockPanel>
+
+                        <!-- 模型列表拆分为内置推荐、TTS、ASR 三个独立标签栏 -->
+                        <TabControl x:Name="ModelTypeTabs" Grid.Row="2" Background="Transparent" BorderThickness="0" SelectionChanged="ModelTypeTabs_SelectionChanged">
+                            <!-- 内置推荐：仅显示 8 个内置精选模型 -->
+                            <TabItem x:Name="TabModelsRecommended" Header="  内置推荐  " FontSize="13" Padding="10,4">
+                                <DataGrid x:Name="ModelGridRec" AutoGenerateColumns="False" CanUserAddRows="False"
+                                          IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                          EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                                          RowHeight="46" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn x:Name="ColRecModelName" Header="模型名称" Binding="{Binding DisplayName}" Width="150"/>
+                                        <DataGridTextColumn x:Name="ColRecModelId" Header="模型 ID" Binding="{Binding ModelId}" Width="95"/>
+                                        <DataGridTemplateColumn x:Name="ColRecModelLanguages" Header="语言支持" Width="100">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding LanguageSupportLabel}" ToolTip="{Binding LanguageSupportTooltip}"
+                                                               VerticalAlignment="Center" Margin="4,0" FontSize="12"
+                                                               Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn x:Name="ColRecModelSize" Header="大小" Binding="{Binding SizeLabel}" SortMemberPath="SortSizeBytes" Width="70"/>
+                                        <DataGridTextColumn x:Name="ColRecModelPromptReq" Header="参考文本要求" Binding="{Binding PromptTextRequirement}" Width="95"/>
+                                        <DataGridTemplateColumn x:Name="ColRecModelRefType" Header="参考类型" Width="135">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding ReferenceTypeLabel}" ToolTip="{Binding ReferenceTypeTooltip}"
+                                                               VerticalAlignment="Center" Margin="4,0" FontSize="12"
+                                                               Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn x:Name="ColRecModelDesc" Header="特点说明" Binding="{Binding Description}" Width="*"/>
+                                        <DataGridTemplateColumn x:Name="ColRecModelStatus" Header="状态 / 进度" Width="175">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel VerticalAlignment="Center" Margin="4,0">
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                        <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Height="6" Margin="0,3,0,0"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTemplateColumn x:Name="ColRecModelAction" Header="操作" Width="82">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
+                                                            Style="{StaticResource SecondaryButton}" Click="ModelAction_Click"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                            <!-- TTS 模型栏：含语言支持、参考文本要求、参考类型列 -->
+                            <TabItem x:Name="TabModelsTts" Header="  TTS 模型  " FontSize="13" Padding="10,4">
+                                <DataGrid x:Name="ModelGridTts" AutoGenerateColumns="False" CanUserAddRows="False"
+                                          IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                          EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                                          RowHeight="46" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn x:Name="ColModelName" Header="模型名称" Binding="{Binding DisplayName}" Width="150"/>
+                                        <DataGridTextColumn x:Name="ColModelId" Header="模型 ID" Binding="{Binding ModelId}" Width="95"/>
+                                        <DataGridTemplateColumn x:Name="ColModelLanguages" Header="语言支持" Width="100">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding LanguageSupportLabel}" ToolTip="{Binding LanguageSupportTooltip}"
+                                                               VerticalAlignment="Center" Margin="4,0" FontSize="12"
+                                                               Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn x:Name="ColModelSize" Header="大小" Binding="{Binding SizeLabel}" SortMemberPath="SortSizeBytes" Width="70"/>
+                                        <DataGridTextColumn x:Name="ColModelPromptReq" Header="参考文本要求" Binding="{Binding PromptTextRequirement}" Width="95"/>
+                                        <DataGridTemplateColumn x:Name="ColModelRefType" Header="参考类型" Width="135">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding ReferenceTypeLabel}" ToolTip="{Binding ReferenceTypeTooltip}"
+                                                               VerticalAlignment="Center" Margin="4,0" FontSize="12"
+                                                               Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn x:Name="ColModelDesc" Header="特点说明" Binding="{Binding Description}" Width="*"/>
+                                        <DataGridTemplateColumn x:Name="ColModelStatus" Header="状态 / 进度" Width="175">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel VerticalAlignment="Center" Margin="4,0">
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                        <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Height="6" Margin="0,3,0,0"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTemplateColumn x:Name="ColModelAction" Header="操作" Width="82">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
+                                                            Style="{StaticResource SecondaryButton}" Click="ModelAction_Click"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                            <!-- ASR 模型栏：仅显示上游 ASR 模型，不展示参考类型列 -->
+                            <TabItem x:Name="TabModelsAsr" Header="  ASR 模型  " FontSize="13" Padding="10,4">
+                                <DataGrid x:Name="ModelGridAsr" AutoGenerateColumns="False" CanUserAddRows="False"
+                                          IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                          EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                                          RowHeight="46" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn x:Name="ColAsrModelName" Header="模型名称" Binding="{Binding DisplayName}" Width="150"/>
+                                        <DataGridTextColumn x:Name="ColAsrModelId" Header="模型 ID" Binding="{Binding ModelId}" Width="95"/>
+                                        <DataGridTemplateColumn x:Name="ColAsrModelLanguages" Header="语言支持" Width="100">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding LanguageSupportLabel}" ToolTip="{Binding LanguageSupportTooltip}"
+                                                               VerticalAlignment="Center" Margin="4,0" FontSize="12"
+                                                               Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn x:Name="ColAsrModelSize" Header="大小" Binding="{Binding SizeLabel}" SortMemberPath="SortSizeBytes" Width="70"/>
+                                        <DataGridTextColumn x:Name="ColAsrModelPromptReq" Header="参考文本要求" Binding="{Binding PromptTextRequirement}" Width="95"/>
+                                        <DataGridTextColumn x:Name="ColAsrModelDesc" Header="特点说明" Binding="{Binding Description}" Width="*"/>
+                                        <DataGridTemplateColumn x:Name="ColAsrModelStatus" Header="状态 / 进度" Width="175">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel VerticalAlignment="Center" Margin="4,0">
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                        <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Height="6" Margin="0,3,0,0"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTemplateColumn x:Name="ColAsrModelAction" Header="操作" Width="82">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
+                                                            Style="{StaticResource SecondaryButton}" Click="ModelAction_Click"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                        </TabControl>
                     </Grid>
                 </Border>
             </TabItem>
@@ -324,7 +488,7 @@
                                             <TextBlock Text="Apache-2.0" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentGreen}" FontFamily="Consolas"/>
                                         </Border>
                                         <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="9,2" Margin="6,0,0,0" VerticalAlignment="Center">
-                                            <TextBlock Text="audio.cpp v0.9.6" FontSize="11.5" Foreground="{StaticResource TextSecondary}" FontFamily="Consolas"/>
+                                            <TextBlock x:Name="AboutEngineBadge" Text="audio.cpp v0.9.9" FontSize="11.5" Foreground="{StaticResource TextSecondary}" FontFamily="Consolas"/>
                                         </Border>
                                     </StackPanel>
                                     <TextBlock x:Name="AboutDesc" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource TextSecondary}" LineHeight="21" Margin="0,8,0,0" Text=""/>

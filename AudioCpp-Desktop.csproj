@@ -22,6 +22,9 @@
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\app_icon.png" />
     <EmbeddedResource Include="locales\*.json" />
+    <!-- 内嵌上游模型目录快照与中文特点说明，离线/单文件发布时无需外部文件 -->
+    <EmbeddedResource Include="Models\upstream_catalog.json" />
+    <EmbeddedResource Include="Models\upstream_descriptions_zh.json" />
     <Content Include="locales\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

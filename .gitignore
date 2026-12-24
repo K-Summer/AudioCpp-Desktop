@@ -7,3 +7,5 @@ gui_settings.json
 *.user
 *.suo
 .vs/
+# 忽略 VS Code 工作区配置
+.vscode/

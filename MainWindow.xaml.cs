@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using AudioCppDesktop.Models;
 using AudioCppDesktop.Services;
@@ -21,10 +22,17 @@ public partial class MainWindow : Window
     private readonly ServerManager _server = new();
     private readonly ModelDownloader _downloader = new();
     private readonly Dictionary<string, CancellationTokenSource> _downloadTokens = new();
-    private readonly ObservableCollection<ModelEntry> _catalog = new(ModelCatalog.CreateDefaultCatalog());
+    // 记录每个下载的开始时间，用于忽略启动初期的误触/双击取消
+    private readonly Dictionary<string, DateTime> _downloadStartedAt = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ObservableCollection<ModelEntry> _catalog = new();
     private readonly ObservableCollection<InstalledModelInfo> _installedModels = new();
     private readonly ObservableCollection<VoiceItem> _voices = new();
 
+    // _baseCatalog 为 8 个内置精选模型；_embeddedCatalog 为内嵌上游快照；_activeCatalogDoc 为当前生效目录
+    private List<ModelEntry> _baseCatalog = ModelCatalog.CreateDefaultCatalog();
+    private UpstreamCatalogDocument? _embeddedCatalog;
+    private UpstreamCatalogDocument? _activeCatalogDoc;
+    private bool _catalogRefreshing;
     private GuiSettings _settings = new();
     private Forms.NotifyIcon? _trayIcon;
     private Forms.ToolStripMenuItem? _trayShowItem;
@@ -35,11 +43,26 @@ public partial class MainWindow : Window
     private bool _isTranscribing;
     private bool _initializing = true;
     private string _lastDefaultTestText = string.Empty;
+    private string? _detectedBackendVersion;
+    private string _loggedModelSignature = string.Empty;
+    // 三个标签栏各自持有独立视图，保证排序和筛选互不影响
+    private ListCollectionView? _recommendedCatalogView;
+    private ListCollectionView? _ttsCatalogView;
+    private ListCollectionView? _asrCatalogView;
+    // 记录本次启动实际采用的环境变量运行目录，用于在日志中提示来源
+    private string? _environmentRoot;
 
     public MainWindow()
     {
         InitializeComponent();
-        ModelsGrid.ItemsSource = _catalog;
+        // 为内置推荐 / TTS / ASR 三个列表分别创建视图，并绑定到各自 DataGrid
+        _recommendedCatalogView = new ListCollectionView(_catalog);
+        _ttsCatalogView = new ListCollectionView(_catalog);
+        _asrCatalogView = new ListCollectionView(_catalog);
+        ModelGridRec.ItemsSource = _recommendedCatalogView;
+        ModelGridTts.ItemsSource = _ttsCatalogView;
+        ModelGridAsr.ItemsSource = _asrCatalogView;
+        UpdateReferenceFilterAvailability();
         InstalledModelChips.ItemsSource = _installedModels;
         VoicesGrid.ItemsSource = _voices;
 
@@ -56,6 +79,7 @@ public partial class MainWindow : Window
 
         LoadSettings();
         L10n.SetLanguage(_settings.Language);
+        LoadInitialCatalog();
         InitTrayIcon();
         ApplySettingsToUi();
         ApplyLanguage();
@@ -63,6 +87,11 @@ public partial class MainWindow : Window
 
         RefreshWorkspaceState();
         AppendLog(L10n.Get("msg.ready"));
+        if (!string.IsNullOrWhiteSpace(_environmentRoot))
+        {
+            AppendLog(L10n.Format("msg.runtime_from_env", _environmentRoot));
+        }
+        Loaded += async (_, _) => await RefreshCatalogAsync(force: false);
     }
 
     private void InitTrayIcon()
@@ -128,6 +157,7 @@ public partial class MainWindow : Window
 
         AboutTitle.Text = baseName;
         AboutVersionBadge.Text = AppVersionString;
+        AboutEngineBadge.Text = $"audio.cpp v{_detectedBackendVersion ?? ModelCatalog.AuditedEngineVersion}";
         AboutDesc.Text = L10n.Get("about.desc");
         AboutLinksHeader.Text = L10n.Get("about.links_header");
         LblCardSelf.Text = L10n.Get("about.link_self");
@@ -143,8 +173,12 @@ public partial class MainWindow : Window
         CbiCuda.Content = L10n.Get("server.backend_cuda");
         CbiCpu.Content = L10n.Get("server.backend_cpu");
         LblPort.Text = L10n.Get("server.port");
-        LblMaxModels.Text = L10n.Get("server.max_models");
-        LblMaxModelsHint.Text = L10n.Get("server.max_models_hint");
+        LblMaxTtsModels.Text = L10n.Get("server.max_tts_models");
+        LblMaxAsrModels.Text = L10n.Get("server.max_asr_models");
+        LblMaxTtsHint.Text = L10n.Get("server.max_slot_hint");
+        LblMaxAsrHint.Text = L10n.Get("server.max_slot_hint");
+        LblIdleUnload.Text = L10n.Get("server.idle_unload");
+        LblIdleUnloadHint.Text = L10n.Get("server.idle_unload_hint");
         ChkMinimizeToTray.Content = L10n.Get("server.minimize_tray");
 
         LblPhoneConnect.Text = L10n.Get("api.title");
@@ -168,18 +202,59 @@ public partial class MainWindow : Window
 
         LblDlSource.Text = L10n.Get("models.source");
         CbiMs.Content = L10n.Get("models.source_ms");
+        CbiMirror.Content = L10n.Get("models.source_hfmirror");
         CbiHf.Content = L10n.Get("models.source_hf");
+        // 同步语言/参考类型筛选、模型表头与三个标签栏的多语言文案
+        LblModelSearch.Text = L10n.Get("models.search");
+        ChkDefaultOnly.Content = L10n.Get("models.default_only");
+        LblLanguageFilter.Text = L10n.Get("models.language_filter");
+        CbiLangAll.Content = L10n.Get("models.lang_all");
+        CbiLangZh.Content = L10n.Get("models.lang_zh");
+        CbiLangEn.Content = L10n.Get("models.lang_en");
+        CbiLangMulti.Content = L10n.Get("models.lang_multi");
+        CbiLangOther.Content = L10n.Get("models.lang_other");
+        CbiLangAuto.Content = L10n.Get("models.lang_auto");
+        LblReferenceFilter.Text = L10n.Get("models.reference_filter");
+        CbiRefAll.Content = L10n.Get("models.ref_all");
+        CbiRefCross.Content = L10n.Get("models.ref_cross");
+        CbiRefClone.Content = L10n.Get("models.ref_clone");
+        CbiRefBuiltin.Content = L10n.Get("models.ref_builtin");
+        CbiRefDesign.Content = L10n.Get("models.ref_design");
+        CbiRefNone.Content = L10n.Get("models.ref_none");
+        UpdateCatalogStatusText();
         BtnBrowseModelsDir.Content = L10n.Get("models.change_dir");
         BtnOpenModelsDir.Content = L10n.Get("models.open_dir");
         BtnRefreshModels.Content = L10n.Get("header.refresh");
 
         ColModelName.Header = L10n.Get("models.col_name");
         ColModelId.Header = L10n.Get("models.col_id");
+        ColModelLanguages.Header = L10n.Get("models.col_languages");
         ColModelSize.Header = L10n.Get("models.col_size");
         ColModelPromptReq.Header = L10n.Get("models.col_req");
+        ColModelRefType.Header = L10n.Get("models.col_ref_type");
         ColModelDesc.Header = L10n.Get("models.col_desc");
         ColModelStatus.Header = L10n.Get("models.col_status");
         ColModelAction.Header = L10n.Get("models.col_action");
+        TabModelsRecommended.Header = L10n.Get("models.tab_recommended");
+        TabModelsTts.Header = L10n.Get("models.tab_tts");
+        TabModelsAsr.Header = L10n.Get("models.tab_asr");
+        ColRecModelName.Header = L10n.Get("models.col_name");
+        ColRecModelId.Header = L10n.Get("models.col_id");
+        ColRecModelLanguages.Header = L10n.Get("models.col_languages");
+        ColRecModelSize.Header = L10n.Get("models.col_size");
+        ColRecModelPromptReq.Header = L10n.Get("models.col_req");
+        ColRecModelRefType.Header = L10n.Get("models.col_ref_type");
+        ColRecModelDesc.Header = L10n.Get("models.col_desc");
+        ColRecModelStatus.Header = L10n.Get("models.col_status");
+        ColRecModelAction.Header = L10n.Get("models.col_action");
+        ColAsrModelName.Header = L10n.Get("models.col_name");
+        ColAsrModelId.Header = L10n.Get("models.col_id");
+        ColAsrModelLanguages.Header = L10n.Get("models.col_languages");
+        ColAsrModelSize.Header = L10n.Get("models.col_size");
+        ColAsrModelPromptReq.Header = L10n.Get("models.col_req");
+        ColAsrModelDesc.Header = L10n.Get("models.col_desc");
+        ColAsrModelStatus.Header = L10n.Get("models.col_status");
+        ColAsrModelAction.Header = L10n.Get("models.col_action");
 
         BtnImportVoice.Content = L10n.Get("voices.import");
         BtnSavePrompts.Content = L10n.Get("voices.save");
@@ -203,6 +278,7 @@ public partial class MainWindow : Window
         foreach (var entry in _catalog) entry.NotifyLanguageChanged();
         UpdateRunningUi(_server.IsRunning);
         RefreshWorkspaceState();
+        ApplyCatalogFilter();
     }
 
     private void Language_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -219,9 +295,23 @@ public partial class MainWindow : Window
 
     private void RestoreFromTray()
     {
-        Show();
-        WindowState = WindowState.Normal;
+        ActivateFromOtherInstance();
+    }
+
+    /// <summary>
+    /// 由单实例保护逻辑或托盘菜单调用：恢复被隐藏/最小化的主窗口并置前。
+    /// Topmost 瞬时置位后复位，用于绕过 Windows 前台窗口激活限制。
+    /// </summary>
+    public void ActivateFromOtherInstance()
+    {
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        ShowInTaskbar = true;
+        Topmost = true;
+        Topmost = false;
         Activate();
+        Focus();
+        AppendLog(L10n.Get("msg.activated_existing"));
     }
 
     private void ExitCompletely()
@@ -278,8 +368,18 @@ public partial class MainWindow : Window
             _settings.Language = L10n.CurrentLang;
         }
 
-        var detected = ServerManager.DetectPortableRoot(_settings.PortableRootDir);
-        if (detected is not null) _settings.PortableRootDir = detected;
+        // 环境变量优先级最高；未设置或无效时再回退到已保存目录与自动探测
+        var envRoot = ServerManager.DetectEnvironmentPortableRoot();
+        _environmentRoot = envRoot;
+        if (envRoot is not null)
+        {
+            _settings.PortableRootDir = envRoot;
+        }
+        else
+        {
+            var detected = ServerManager.DetectPortableRoot(_settings.PortableRootDir);
+            if (detected is not null) _settings.PortableRootDir = detected;
+        }
     }
 
     private void SaveSettings()
@@ -300,9 +400,18 @@ public partial class MainWindow : Window
         CmbLanguage.ItemsSource = L10n.AvailableLanguages;
         CmbLanguage.SelectedValue = L10n.CurrentLang;
         CmbBackend.SelectedIndex = string.Equals(_settings.Backend, "cpu", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-        CmbDownloadSource.SelectedIndex = string.Equals(_settings.DownloadSource, "huggingface", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        // 下载源选项索引：0=ModelScope，1=hf-mirror，2=HuggingFace 官方
+        CmbDownloadSource.SelectedIndex = _settings.DownloadSource.ToLowerInvariant() switch
+        {
+            "huggingface" => 2,
+            "hfmirror" => 1,
+            _ => 0
+        };
         TxtPort.Text = _settings.Port.ToString();
-        TxtMaxModels.Text = _settings.MaxLoadedModels.ToString();
+        // 新版分类型常驻与空闲卸载设置；为空时由 ServerManager 按默认值/旧配置回退
+        TxtMaxTtsModels.Text = ServerManager.ResolveMaxLoadedTts(_settings).ToString();
+        TxtMaxAsrModels.Text = ServerManager.ResolveMaxLoadedAsr(_settings).ToString();
+        TxtIdleUnloadMinutes.Text = ServerManager.ResolveIdleUnloadMinutes(_settings).ToString();
         ChkMinimizeToTray.IsChecked = _settings.MinimizeToTrayOnClose;
         UpdateLanUrlBox();
     }
@@ -313,7 +422,12 @@ public partial class MainWindow : Window
         if (CmbBackend.SelectedItem is ComboBoxItem bi && bi.Tag is string backend) _settings.Backend = backend;
         if (CmbDownloadSource.SelectedItem is ComboBoxItem di && di.Tag is string dl) _settings.DownloadSource = dl;
         if (int.TryParse(TxtPort.Text.Trim(), out var port) && port is >= 1024 and <= 65535) _settings.Port = port;
-        if (int.TryParse(TxtMaxModels.Text.Trim(), out var maxM) && maxM is >= 1 and <= 8) _settings.MaxLoadedModels = maxM;
+        if (int.TryParse(TxtMaxTtsModels.Text.Trim(), out var maxTts) && maxTts is >= 0 and <= 16)
+            _settings.MaxLoadedTtsModels = maxTts;
+        if (int.TryParse(TxtMaxAsrModels.Text.Trim(), out var maxAsr) && maxAsr is >= 0 and <= 16)
+            _settings.MaxLoadedAsrModels = maxAsr;
+        if (int.TryParse(TxtIdleUnloadMinutes.Text.Trim(), out var idleMinutes) && idleMinutes is >= 0 and <= 1440)
+            _settings.IdleUnloadMinutes = idleMinutes;
         _settings.MinimizeToTrayOnClose = ChkMinimizeToTray.IsChecked == true;
         UpdateLanUrlBox();
         SaveSettings();
@@ -340,11 +454,16 @@ public partial class MainWindow : Window
 
         if (!rootValid)
         {
+            // 便携根目录无效时重置版本探测状态，界面回退到内置已验证版本号
+            _detectedBackendVersion = null;
+            AboutEngineBadge.Text = $"audio.cpp v{ModelCatalog.AuditedEngineVersion}";
             NoModelsHint.Visibility = Visibility.Visible;
             ModelsDirText.Text = string.Empty;
             VoiceDirHintText.Text = L10n.Get("msg.select_root_first");
             return;
         }
+
+        UpdateBackendVersionInfo();
 
         var modelsDir = ActiveModelsDir;
         var voiceDir = ActiveVoiceDir;
@@ -355,18 +474,44 @@ public partial class MainWindow : Window
         var installed = ModelCatalog.ScanInstalledModels(modelsDir);
         foreach (var m in installed) _installedModels.Add(m);
 
+        // 已安装模型签名变化时输出一次日志，便于排查模型识别/加载问题
+        var modelSignature = string.Join("|", installed.Select(m => $"{m.Id}:{m.Family}:{m.Task}:{m.Mode}:{m.FileName}"));
+        if (!string.Equals(modelSignature, _loggedModelSignature, StringComparison.Ordinal))
+        {
+            _loggedModelSignature = modelSignature;
+            foreach (var m in installed)
+            {
+                AppendLog($"[MODEL] {m.Id}  family={m.Family}, task={m.Task}, mode={m.Mode}  ({m.FileName})");
+            }
+        }
+
+        // 多文件包按安装清单中的主 GGUF 是否存在判断已安装；单文件按文件名匹配
         var installedFiles = new HashSet<string>(installed.Select(m => m.FileName), StringComparer.OrdinalIgnoreCase);
         foreach (var entry in _catalog)
         {
             if (entry.IsDownloading) continue;
-            entry.IsInstalled = installedFiles.Contains(entry.FileName);
+            bool isInstalled;
+            if (entry.IsPackageEntry && !string.IsNullOrWhiteSpace(entry.PrimaryRelativePath))
+            {
+                var primaryPath = Path.Combine(modelsDir, entry.PrimaryRelativePath.Replace('/', Path.DirectorySeparatorChar));
+                isInstalled = File.Exists(primaryPath);
+            }
+            else
+            {
+                isInstalled = installedFiles.Contains(entry.FileName);
+            }
+            entry.IsInstalled = isInstalled;
             entry.DownloadProgress = entry.IsInstalled ? 100 : 0;
             entry.StatusText = entry.IsInstalled ? L10n.Get("models.status_installed") : L10n.Get("models.status_not_downloaded");
         }
 
         NoModelsHint.Visibility = _installedModels.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var ttsIds = _installedModels.Where(m => !string.Equals(m.Task, "asr", StringComparison.OrdinalIgnoreCase)).Select(m => m.Id).ToList();
+        // 试听模型下拉仅列出 TTS / 声音克隆 / 声音设计任务，排除 ASR 模型
+        var ttsIds = _installedModels
+            .Where(m => IsSpeechOutputTask(m.Task))
+            .Select(m => m.Id)
+            .ToList();
         var prevModel = CmbTestModel.SelectedItem as string;
         CmbTestModel.ItemsSource = ttsIds;
         if (prevModel is not null && ttsIds.Contains(prevModel))
@@ -393,6 +538,269 @@ public partial class MainWindow : Window
         UpdateLanUrlBox();
     }
 
+    private void LoadInitialCatalog()
+    {
+        // 启动时优先使用未过期的本地缓存，其次内嵌快照，最后回退内置 8 个精选模型
+        _baseCatalog = ModelCatalog.CreateDefaultCatalog();
+        _embeddedCatalog = UpstreamModelCatalog.LoadEmbedded();
+        var initial = UpstreamModelCatalog.LoadCache() ?? _embeddedCatalog;
+        if (initial is not null)
+        {
+            ApplyCatalogDocument(initial);
+        }
+        else
+        {
+            PopulateCatalog(_baseCatalog);
+        }
+
+        AppendLog($"[CATALOG] {_activeCatalogDoc?.Families.Count ?? _baseCatalog.Count} models loaded from {(_activeCatalogDoc is null ? "built-in list" : "upstream catalog snapshot/cache")}.");
+    }
+
+    private void PopulateCatalog(IReadOnlyList<ModelEntry> entries)
+    {
+        // 整体替换目录集合，三个标签栏视图会自动跟随数据源变化
+        _catalog.Clear();
+        foreach (var entry in entries)
+        {
+            _catalog.Add(entry);
+        }
+        ApplyCatalogFilter();
+    }
+
+    private bool ApplyCatalogDocument(UpstreamCatalogDocument doc)
+    {
+        // 有下载任务进行中时不切换目录，避免界面条目丢失导致无法取消/续传
+        if (_catalog.Any(e => e.IsDownloading))
+        {
+            return false;
+        }
+
+        // 记录当前生效目录并合并内置模型，刷新列表与已安装状态
+        _activeCatalogDoc = doc;
+        var merged = ModelCatalog.MergeCatalogs(_baseCatalog, doc);
+        PopulateCatalog(merged);
+        UpdateCatalogStatusText();
+        if (!_initializing)
+        {
+            RefreshWorkspaceState();
+        }
+        return true;
+    }
+
+    private void UpdateCatalogStatusText()
+    {
+        // 状态文本按下载源区分：ModelScope 显示可用模型数，hf-mirror/HuggingFace 显示目录版本与数量
+        if (TxtCatalogStatus is null) return;
+        if (_activeCatalogDoc is null)
+        {
+            TxtCatalogStatus.Text = string.Empty;
+            return;
+        }
+
+        if (!string.Equals(_settings.DownloadSource, "huggingface", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(_settings.DownloadSource, "hfmirror", StringComparison.OrdinalIgnoreCase))
+        {
+            var available = _catalog.Count(e => e.SupportsModelScope);
+            TxtCatalogStatus.Text = L10n.Format("models.catalog_status_ms", available);
+            return;
+        }
+
+        var version = string.IsNullOrWhiteSpace(_activeCatalogDoc.EngineVersion)
+            ? ModelCatalog.AuditedEngineVersion
+            : _activeCatalogDoc.EngineVersion;
+        // hf-mirror 使用独立的多语言状态文案，HuggingFace 官方沿用原状态文案
+        var statusKey = string.Equals(_settings.DownloadSource, "hfmirror", StringComparison.OrdinalIgnoreCase)
+            ? "models.catalog_status_hfmirror"
+            : "models.catalog_status";
+        TxtCatalogStatus.Text = L10n.Format(
+            statusKey,
+            version,
+            _activeCatalogDoc.Families.Count,
+            _activeCatalogDoc.PackageCount);
+    }
+
+    private async Task RefreshCatalogAsync(bool force)
+    {
+        // 后台刷新在线模型目录：非强制时优先使用 24 小时内的本地缓存，
+        // 在线失败时静默保留现有目录，手动刷新才输出失败日志
+        if (_catalogRefreshing) return;
+
+        if (!force)
+        {
+            var cached = UpstreamModelCatalog.LoadCache();
+            if (cached is not null && UpstreamModelCatalog.IsFresh(cached))
+            {
+                if (_activeCatalogDoc is null || cached.GeneratedUtc != _activeCatalogDoc.GeneratedUtc)
+                {
+                    ApplyCatalogDocument(cached);
+                }
+                return;
+            }
+        }
+
+        _catalogRefreshing = true;
+        if (force)
+        {
+            AppendLog(L10n.Get("models.catalog_refreshing"));
+        }
+
+        try
+        {
+            // 传入当前已知家族与目录，用于在线结果缺项时兜底及继承大小/镜像标记
+            var fallbackFamilies = (_activeCatalogDoc ?? _embeddedCatalog)?.Families.Select(f => f.Family)
+                ?? Enumerable.Empty<string>();
+            var remote = await UpstreamModelCatalog.FetchLatestAsync(
+                fallbackFamilies,
+                _activeCatalogDoc ?? _embeddedCatalog);
+            if (remote is null)
+            {
+                if (force)
+                {
+                    AppendLog(L10n.Format("models.catalog_failed", "no data"));
+                }
+                return;
+            }
+
+            // 在线目录与内嵌快照合并后才写入缓存并应用，保证离线字段完整
+            var mergedDoc = UpstreamModelCatalog.MergeWithFallback(remote, _embeddedCatalog);
+            UpstreamModelCatalog.SaveCache(mergedDoc);
+            var applied = ApplyCatalogDocument(mergedDoc);
+            if (applied)
+            {
+                AppendLog(L10n.Format(
+                    "models.catalog_refreshed",
+                    mergedDoc.EngineVersion,
+                    mergedDoc.Families.Count,
+                    mergedDoc.PackageCount));
+            }
+        }
+        catch (Exception ex)
+        {
+            if (force)
+            {
+                AppendLog(L10n.Format("models.catalog_failed", ex.Message));
+            }
+        }
+        finally
+        {
+            _catalogRefreshing = false;
+        }
+    }
+
+    private void ModelSearch_Changed(object sender, TextChangedEventArgs e) => ApplyCatalogFilter();
+
+    private void CatalogFilter_Changed(object sender, RoutedEventArgs e) => ApplyCatalogFilter();
+
+    private void ApplyCatalogFilter()
+    {
+        // 三个标签栏共用同一套搜索/语言/源筛选条件：
+        // 内置推荐仅显示内置模型，TTS/ASR 栏仅显示上游包，且参考类型筛选只作用于 TTS 栏
+        if (ModelGridTts is null
+            || _recommendedCatalogView is null
+            || _ttsCatalogView is null
+            || _asrCatalogView is null)
+        {
+            return;
+        }
+
+        var query = TxtModelSearch?.Text?.Trim() ?? string.Empty;
+        var defaultOnly = ChkDefaultOnly?.IsChecked == true;
+        var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var source = _settings.DownloadSource;
+        var languageFilter = (CmbLanguageFilter?.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
+        var referenceFilter = (CmbReferenceFilter?.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
+
+        bool MatchesCommonFilters(ModelEntry entry)
+        {
+            // 通用筛选：下载源可用性、默认版本、语言分类与关键词匹配（含中文说明/语言/参考类型）
+            if (!ModelCatalog.IsEntryAvailableForSource(entry, source)) return false;
+            if (defaultOnly && !entry.IsDefaultPackage) return false;
+            if (!LanguageSupport.MatchesFilter(entry.Languages, languageFilter)) return false;
+            if (tokens.Length == 0) return true;
+
+            var blob = string.Join(' ',
+                entry.DisplayName,
+                entry.ModelId,
+                entry.Family,
+                entry.PackageId,
+                entry.FileName,
+                entry.SizeLabel,
+                entry.Task,
+                entry.Description,
+                entry.LanguageSupportLabel,
+                string.Join(' ', entry.Languages),
+                entry.ReferenceTypeLabel);
+            foreach (var token in tokens)
+            {
+                if (!blob.Contains(token, StringComparison.OrdinalIgnoreCase)) return false;
+            }
+            return true;
+        }
+
+        _recommendedCatalogView.Filter = item =>
+            item is ModelEntry entry
+            && !entry.IsPackageEntry
+            && MatchesCommonFilters(entry);
+        _ttsCatalogView.Filter = item =>
+            item is ModelEntry entry
+            && entry.IsPackageEntry
+            && !string.Equals(entry.Task, "asr", StringComparison.OrdinalIgnoreCase)
+            && MatchesCommonFilters(entry)
+            && ReferenceTypeSupport.MatchesFilter(
+                entry.HasSpeakerReference,
+                entry.HasBuiltInVoices,
+                entry.HasVoiceDesign,
+                entry.Languages,
+                referenceFilter);
+        _asrCatalogView.Filter = item =>
+            item is ModelEntry entry
+            && entry.IsPackageEntry
+            && string.Equals(entry.Task, "asr", StringComparison.OrdinalIgnoreCase)
+            && MatchesCommonFilters(entry);
+
+        _recommendedCatalogView.Refresh();
+        _ttsCatalogView.Refresh();
+        _asrCatalogView.Refresh();
+        UpdateCatalogStatusText();
+    }
+
+    private void ModelTypeTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateReferenceFilterAvailability();
+    }
+
+    private void UpdateReferenceFilterAvailability()
+    {
+        // 参考类型只对 TTS 模型有意义，切到内置推荐或 ASR 栏时禁用筛选控件
+        if (CmbReferenceFilter is null || LblReferenceFilter is null) return;
+        var isTts = TabModelsTts?.IsSelected == true;
+        CmbReferenceFilter.IsEnabled = isTts;
+        LblReferenceFilter.Opacity = isTts ? 1.0 : 0.5;
+    }
+
+    private static bool IsSpeechOutputTask(string? task)
+    {
+        // 语音输出任务：TTS、声音克隆、声音设计（对应后端 tts/clon/vdes）
+        return task is "tts" or "clon" or "vdes";
+    }
+
+    private void UpdateBackendVersionInfo()
+    {
+        // 探测后端实际版本并刷新关于页徽标；版本低于已验证版本时输出一次性警告日志
+        var detected = ServerManager.DetectBackendVersion(_settings.PortableRootDir);
+        var changed = !string.Equals(detected, _detectedBackendVersion, StringComparison.OrdinalIgnoreCase);
+        _detectedBackendVersion = detected;
+        AboutEngineBadge.Text = $"audio.cpp v{detected ?? ModelCatalog.AuditedEngineVersion}";
+
+        if (detected is null || !changed) return;
+
+        AppendLog(L10n.Format("msg.engine_version", detected));
+        if (ServerManager.IsBackendOlderThan(detected, ModelCatalog.AuditedEngineVersion))
+        {
+            AppendLog(L10n.Format("msg.engine_old", detected, ModelCatalog.AuditedEngineVersion));
+        }
+    }
+
     private void UpdateRunningUi(bool running)
     {
         BtnStart.IsEnabled = !running;
@@ -412,7 +820,13 @@ public partial class MainWindow : Window
         TxtLogs.ScrollToEnd();
     }
 
-    private void SettingsInput_Changed(object sender, RoutedEventArgs e) => ReadSettingsFromUi();
+    private void SettingsInput_Changed(object sender, RoutedEventArgs e)
+    {
+        // 设置变化（含下载源切换）后同步保存并立即重新筛选模型列表
+        ReadSettingsFromUi();
+        ApplyCatalogFilter();
+    }
+
     private void SettingsInput_LostFocus(object sender, RoutedEventArgs e) => ReadSettingsFromUi();
 
     private void BrowseRoot_Click(object sender, RoutedEventArgs e)
@@ -425,19 +839,22 @@ public partial class MainWindow : Window
         if (Directory.Exists(_settings.PortableRootDir)) dlg.SelectedPath = _settings.PortableRootDir;
         if (dlg.ShowDialog() == Forms.DialogResult.OK)
         {
-            if (!ServerManager.IsValidPortableRoot(dlg.SelectedPath))
+            // 选择 bin 目录或 exe 文件所在目录时统一归一化为 audio.cpp 运行根目录
+            var normalized = ServerManager.NormalizePortableRoot(dlg.SelectedPath);
+            if (normalized is null)
             {
                 System.Windows.MessageBox.Show(L10n.Get("msg.invalid_root"), L10n.Get("msg.invalid_dir_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            _settings.PortableRootDir = dlg.SelectedPath;
+            _settings.PortableRootDir = normalized;
+            _environmentRoot = null;
             SaveSettings();
             RefreshWorkspaceState();
             AppendLog($"[INFO] Runtime dir: {_settings.PortableRootDir}");
         }
     }
 
-    private void RefreshAll_Click(object sender, RoutedEventArgs e)
+    private async void RefreshAll_Click(object sender, RoutedEventArgs e)
     {
         L10n.ReloadLocales();
         _initializing = true;
@@ -446,6 +863,8 @@ public partial class MainWindow : Window
         _initializing = false;
         RefreshWorkspaceState();
         AppendLog("[INFO] Refreshed.");
+        // 手动刷新时强制拉取在线上游模型目录
+        await RefreshCatalogAsync(force: true);
     }
 
     private async void StartServer_Click(object sender, RoutedEventArgs e)
@@ -546,7 +965,13 @@ public partial class MainWindow : Window
 
         if (entry.IsDownloading)
         {
-            if (_downloadTokens.TryGetValue(entry.FileName, out var existing)) existing.Cancel();
+            // 下载启动后 1.2 秒内忽略重复点击，只有稍后的刻意点击才会暂停/取消下载
+            if (_downloadStartedAt.TryGetValue(entry.DownloadKey, out var startedAt)
+                && (DateTime.UtcNow - startedAt).TotalMilliseconds < 1200)
+            {
+                return;
+            }
+            if (_downloadTokens.TryGetValue(entry.DownloadKey, out var existing)) existing.Cancel();
             return;
         }
 
@@ -557,17 +982,32 @@ public partial class MainWindow : Window
         }
 
         ReadSettingsFromUi();
-        var url = ModelCatalog.BuildDownloadUrl(entry, _settings.DownloadSource);
-        var dst = Path.Combine(ActiveModelsDir, entry.FileName);
+        // 按当前下载源解析待下载文件列表（单文件或多文件包）；源不支持该模型时提示错误
+        List<ModelDownloadFile> files;
+        try
+        {
+            files = ModelCatalog.BuildDownloadFiles(entry, _settings.DownloadSource, ActiveModelsDir);
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[ERROR] {entry.FileName}: {ex.Message}");
+            System.Windows.MessageBox.Show(ex.Message, L10n.Get("models.col_action"), MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        if (files.Count == 0) return;
+
         var cts = new CancellationTokenSource();
-        _downloadTokens[entry.FileName] = cts;
+        // 使用 DownloadKey 区分多文件包与单文件模型的下载令牌，并记录启动时间用于防误触取消
+        _downloadTokens[entry.DownloadKey] = cts;
+        _downloadStartedAt[entry.DownloadKey] = DateTime.UtcNow;
         entry.IsDownloading = true;
         entry.StatusText = L10n.Get("models.status_connecting");
-        AppendLog($"[DL] {entry.FileName} <- {url}");
+        var label = entry.PackageId ?? entry.FileName;
+        AppendLog($"[DL] {label} ({files.Count} file(s)) <- {files[0].Url}");
 
         try
         {
-            await _downloader.DownloadAsync(url, dst, (pct, msg) =>
+            await _downloader.DownloadFilesAsync(files, (pct, msg) =>
             {
                 Dispatcher.Invoke(() =>
                 {
@@ -578,7 +1018,14 @@ public partial class MainWindow : Window
 
             entry.IsInstalled = true;
             entry.StatusText = L10n.Get("models.status_installed");
-            AppendLog($"[DL] OK (GGUF verified): {entry.FileName}");
+            // 多文件包下载完成后写入安装清单，便于后续扫描跳过侧车 GGUF 定位主模型
+            if (entry.IsPackageEntry)
+            {
+                ModelCatalog.WriteInstallManifest(ActiveModelsDir, entry);
+            }
+            AppendLog(entry.IsPackageEntry
+                ? $"[DL] OK ({files.Count} files): {entry.FileName}"
+                : $"[DL] OK (GGUF verified): {entry.FileName}");
             RefreshWorkspaceState();
         }
         catch (OperationCanceledException)
@@ -594,7 +1041,8 @@ public partial class MainWindow : Window
         finally
         {
             entry.IsDownloading = false;
-            _downloadTokens.Remove(entry.FileName);
+            _downloadTokens.Remove(entry.DownloadKey);
+            _downloadStartedAt.Remove(entry.DownloadKey);
             cts.Dispose();
         }
     }
