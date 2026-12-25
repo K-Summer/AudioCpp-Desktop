@@ -11,8 +11,8 @@ public sealed record GgufModelSpec
     public string DisplayName { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
     public string Category { get; init; } = string.Empty;
-    public IReadOnlyList<string> Tasks { get; init; } = Array.Empty<string>();
-    public IReadOnlyList<string> Modes { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> Tasks { get; init; } = [];
+    public IReadOnlyList<string> Modes { get; init; } = [];
     public IReadOnlySet<string> RequestOptions { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public bool HasEmbeddedSpec { get; init; }
 }
@@ -104,7 +104,7 @@ public static class GgufModelInspector
             return cached.Spec;
         }
 
-        GgufModelSpec? spec = null;
+        GgufModelSpec? spec;
         try
         {
             spec = ReadGgufInternal(ggufPath);
@@ -392,7 +392,7 @@ public static class GgufModelInspector
         return names;
     }
 
-    private static IReadOnlyList<string> ReadStringArray(JsonElement root, string name)
+    private static List<string> ReadStringArray(JsonElement root, string name)
     {
         var result = new List<string>();
         if (!root.TryGetProperty(name, out var prop) || prop.ValueKind != JsonValueKind.Array)

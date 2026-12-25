@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace AudioCppDesktop.Services;
 
 /// <summary>
@@ -6,6 +8,9 @@ namespace AudioCppDesktop.Services;
 /// </summary>
 public static class LanguageSupport
 {
+    // 缓存地区变体分隔符用于高性能查找
+    private static readonly SearchValues<char> CodeSeparators = SearchValues.Create("-_");
+
     // 常见语言代码/英文名到中文、英文显示名的映射；未收录的代码回退显示原始大写值
     private static readonly Dictionary<string, string> NamesZh = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -119,12 +124,14 @@ public static class LanguageSupport
     public static IReadOnlyList<string> Normalize(IEnumerable<string>? languages)
     {
         // 去空白、转小写并去重，兼容上游中混用的代码、全称与地区变体（如 zh-cn、en-us）
-        if (languages is null) return Array.Empty<string>();
-        return languages
-            .Select(l => (l ?? string.Empty).Trim().ToLowerInvariant())
-            .Where(l => l.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        if (languages is null) return [];
+        return
+        [
+            .. languages
+                .Select(l => (l ?? string.Empty).Trim().ToLowerInvariant())
+                .Where(l => l.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+        ];
     }
 
     private static bool IsChineseToken(string token)
@@ -162,11 +169,13 @@ public static class LanguageSupport
     private static List<string> CanonicalNames(IReadOnlyList<string> langs)
     {
         // 使用英文规范名去重，避免 en/eng/english、zh/zh-cn 等别名被重复统计为多种语言
-        return langs
-            .Where(l => !IsNoiseToken(l))
-            .Select(l => LocalizeCode(l, isZh: false))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        return
+        [
+            .. langs
+                .Where(l => !IsNoiseToken(l))
+                .Select(l => LocalizeCode(l, isZh: false))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+        ];
     }
 
     public static bool SupportsChinese(IReadOnlyList<string> langs) =>
@@ -273,7 +282,7 @@ public static class LanguageSupport
         if (map.TryGetValue(code, out var name)) return name;
 
         var baseCode = code;
-        var sep = code.IndexOfAny(new[] { '-', '_' });
+        var sep = code.AsSpan().IndexOfAny(CodeSeparators);
         if (sep > 0) baseCode = code[..sep];
         if (map.TryGetValue(baseCode, out var baseName)) return baseName;
 

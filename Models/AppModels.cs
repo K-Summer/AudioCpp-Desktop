@@ -50,7 +50,7 @@ public sealed class ModelEntry : INotifyPropertyChanged
     public string? PackageId { get; init; }
     public string? TargetDirectory { get; init; }
     public string? StripPrefix { get; init; }
-    public IReadOnlyList<string> PackageFiles { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> PackageFiles { get; init; } = [];
     // 安装后主 GGUF 相对模型根目录的路径，写入 .audiocpp-desktop-package.json 清单
     public string? PrimaryRelativePath { get; init; }
     public string SourceRepo { get; init; } = "audio-cpp/audio.cpp-gguf";
@@ -63,7 +63,7 @@ public sealed class ModelEntry : INotifyPropertyChanged
     public bool HasBuiltInVoices { get; init; }
     public bool HasVoiceDesign { get; init; }
     // 模型支持的语言代码列表，用于语言分类列与筛选
-    public IReadOnlyList<string> Languages { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> Languages { get; init; } = [];
 
     public bool IsPackageEntry => PackageFiles.Count > 0;
     public bool SupportsModelScope => !IsPackageEntry || MsAvailable;
@@ -179,7 +179,7 @@ public sealed class InstalledModelInfo
     // 从 GGUF 内嵌 spec 或文件名推断的展示信息与默认请求参数（写入 server.json）
     public string DisplayName { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
-    public Dictionary<string, object> DefaultRequestOptions { get; init; } = new();
+    public Dictionary<string, object> DefaultRequestOptions { get; init; } = [];
 
     public string ChipToolTip
     {

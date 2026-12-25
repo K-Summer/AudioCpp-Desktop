@@ -18,15 +18,17 @@ namespace AudioCppDesktop;
 
 public partial class MainWindow : Window
 {
+    // 复用带缩进的序列化选项，避免每次保存设置时重复创建 JsonSerializerOptions（CA1869）
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private readonly string _settingsPath = Path.Combine(AppContext.BaseDirectory, "gui_settings.json");
     private readonly ServerManager _server = new();
     private readonly ModelDownloader _downloader = new();
-    private readonly Dictionary<string, CancellationTokenSource> _downloadTokens = new();
+    private readonly Dictionary<string, CancellationTokenSource> _downloadTokens = [];
     // 记录每个下载的开始时间，用于忽略启动初期的误触/双击取消
     private readonly Dictionary<string, DateTime> _downloadStartedAt = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ObservableCollection<ModelEntry> _catalog = new();
-    private readonly ObservableCollection<InstalledModelInfo> _installedModels = new();
-    private readonly ObservableCollection<VoiceItem> _voices = new();
+    private readonly ObservableCollection<ModelEntry> _catalog = [];
+    private readonly ObservableCollection<InstalledModelInfo> _installedModels = [];
+    private readonly ObservableCollection<VoiceItem> _voices = [];
 
     // _baseCatalog 为 8 个内置精选模型；_embeddedCatalog 为内嵌上游快照；_activeCatalogDoc 为当前生效目录
     private List<ModelEntry> _baseCatalog = ModelCatalog.CreateDefaultCatalog();
@@ -46,9 +48,9 @@ public partial class MainWindow : Window
     private string? _detectedBackendVersion;
     private string _loggedModelSignature = string.Empty;
     // 三个标签栏各自持有独立视图，保证排序和筛选互不影响
-    private ListCollectionView? _recommendedCatalogView;
-    private ListCollectionView? _ttsCatalogView;
-    private ListCollectionView? _asrCatalogView;
+    private readonly ListCollectionView? _recommendedCatalogView;
+    private readonly ListCollectionView? _ttsCatalogView;
+    private readonly ListCollectionView? _asrCatalogView;
     // 记录本次启动实际采用的环境变量运行目录，用于在日志中提示来源
     private string? _environmentRoot;
 
@@ -386,7 +388,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            var json = JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true });
+            var json = JsonSerializer.Serialize(_settings, IndentedJsonOptions);
             File.WriteAllText(_settingsPath, json);
         }
         catch
@@ -647,8 +649,7 @@ public partial class MainWindow : Window
         try
         {
             // 传入当前已知家族与目录，用于在线结果缺项时兜底及继承大小/镜像标记
-            var fallbackFamilies = (_activeCatalogDoc ?? _embeddedCatalog)?.Families.Select(f => f.Family)
-                ?? Enumerable.Empty<string>();
+            IEnumerable<string> fallbackFamilies = (_activeCatalogDoc ?? _embeddedCatalog)?.Families.Select(f => f.Family) ?? [];
             var remote = await UpstreamModelCatalog.FetchLatestAsync(
                 fallbackFamilies,
                 _activeCatalogDoc ?? _embeddedCatalog);
