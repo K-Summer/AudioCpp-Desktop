@@ -1,12 +1,22 @@
 <Window x:Class="AudioCppDesktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:AudioCppDesktop.Controls"
         Title="AudioCpp Desktop"
         Icon="Assets/app.ico"
-        Height="740" Width="1060"
-        MinHeight="640" MinWidth="920"
+        Height="780" Width="1140"
+        MinHeight="640" MinWidth="860"
         WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI, Microsoft YaHei UI, Arial"
+        FontSize="12.5"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
         Background="{StaticResource BgMain}"
+        Stylus.IsPressAndHoldEnabled="False"
+        Stylus.IsFlicksEnabled="False"
+        Stylus.IsTapFeedbackEnabled="False"
+        Stylus.IsTouchFeedbackEnabled="False"
+        SizeChanged="Window_SizeChanged"
         Closing="Window_Closing">
     <Grid Margin="16">
         <Grid.RowDefinitions>
@@ -15,147 +25,176 @@
         </Grid.RowDefinitions>
 
         <!-- Header Bar -->
-        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,12" Padding="14,12">
+        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,12" Padding="16,12">
             <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-                <StackPanel Orientation="Vertical">
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock x:Name="TxtAppTitle" Text="AudioCpp 桌面端" FontSize="19" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
-                        <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtAppTitle" Style="{StaticResource PageTitle}" Text="AudioCpp 桌面端"/>
+                        <Border Style="{StaticResource PillBadgeBlue}" Margin="10,0,0,0">
                             <TextBlock x:Name="TxtVersionBadge" Text="v0.1.0" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}" FontFamily="Consolas"/>
                         </Border>
-                        <Border x:Name="StatusBadge" Background="#FEE2E2" CornerRadius="10" Padding="10,3" Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="StatusText" Text="已停止" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentRed}"/>
+                        <Border x:Name="StatusBadge" Background="{StaticResource AccentRedSoft}" BorderBrush="{StaticResource AccentRedBorder}" BorderThickness="1" CornerRadius="10" Padding="10,3" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{StaticResource AccentRed}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="StatusText" Text="已停止" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentRed}"/>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0" VerticalAlignment="Center">
-                        <TextBlock x:Name="LblRootDir" Text="运行目录：" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="RootPathText" Text="" FontSize="12" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="460"/>
-                        <Button x:Name="BtnBrowseRoot" Content="选择目录..." Style="{StaticResource SecondaryButton}" Padding="8,3" Margin="8,0,0,0" FontSize="12" Click="BrowseRoot_Click"/>
-                        <Button x:Name="BtnRefreshHeader" Content="刷新" Style="{StaticResource SecondaryButton}" Padding="8,3" Margin="6,0,0,0" FontSize="12" Click="RefreshAll_Click"/>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="BtnStart" Content="▶ 启动服务" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="StartServer_Click"/>
+                        <Button x:Name="BtnStop" Content="■ 停止服务" Style="{StaticResource DangerButton}" Margin="0,0,8,0" IsEnabled="False" Click="StopServer_Click"/>
+                        <Button x:Name="BtnOpenWebUi" Content="打开网页控制台" Style="{StaticResource SecondaryButton}" Click="OpenWebUi_Click"/>
                     </StackPanel>
-                </StackPanel>
+                </Grid>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="BtnStart" Content="▶ 启动服务" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="StartServer_Click"/>
-                    <Button x:Name="BtnStop" Content="■ 停止服务" Style="{StaticResource DangerButton}" Margin="0,0,8,0" IsEnabled="False" Click="StopServer_Click"/>
-                    <Button x:Name="BtnOpenWebUi" Content="打开网页控制台" Style="{StaticResource SecondaryButton}" Click="OpenWebUi_Click"/>
-                    <Border Width="1" Height="22" Background="{StaticResource BorderSubtle}" Margin="12,0,12,0"/>
-                    <ComboBox x:Name="CmbLanguage" Width="100" Height="30" VerticalContentAlignment="Center" Margin="0,0,8,0"
-                              DisplayMemberPath="DisplayName" SelectedValuePath="Code" SelectionChanged="Language_SelectionChanged"/>
-                    <Button x:Name="BtnHeaderGitHub" Style="{StaticResource IconButton}"
-                            ToolTip="GitHub: https://github.com/sipeter/AudioCpp-Desktop"
-                            Tag="https://github.com/sipeter/AudioCpp-Desktop" Click="OpenExternalLink_Click">
-                        <Path Width="17" Height="17" Stretch="Uniform" Fill="#334155"
-                              Data="M12,2A10,10 0 0,0 2,12C2,16.42 4.87,20.17 8.84,21.5C9.34,21.58 9.5,21.27 9.5,21C9.5,20.77 9.5,20.14 9.5,19.31C6.73,19.91 6.14,17.97 6.14,17.97C5.68,16.81 5.03,16.5 5.03,16.5C4.12,15.88 5.1,15.9 5.1,15.9C6.1,15.97 6.63,16.93 6.63,16.93C7.5,18.45 8.97,18 9.54,17.76C9.63,17.11 9.89,16.67 10.17,16.42C7.95,16.17 5.62,15.31 5.62,11.5C5.62,10.39 6,9.5 6.65,8.79C6.55,8.54 6.2,7.5 6.75,6.15C6.75,6.15 7.59,5.88 9.5,7.17C10.29,6.95 11.15,6.84 12,6.84C12.85,6.84 13.71,6.95 14.5,7.17C16.41,5.88 17.25,6.15 17.25,6.15C17.8,7.5 17.45,8.54 17.35,8.79C18,9.5 18.38,10.39 18.38,11.5C18.38,15.32 16.04,16.16 13.81,16.41C14.17,16.72 14.5,17.33 14.5,18.26C14.5,19.6 14.5,20.68 14.5,21C14.5,21.27 14.66,21.59 15.17,21.5C19.14,20.16 22,16.42 22,12A10,10 0 0,0 12,2Z"/>
-                    </Button>
-                </StackPanel>
+                <Grid Grid.Row="1" Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="LblRootDir" Style="{StaticResource FieldLabel}" Text="工作目录："/>
+                        <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1"
+                                CornerRadius="7" Padding="9,4" Margin="6,0,0,0" MaxWidth="390">
+                            <TextBlock x:Name="RootPathText" Text="" FontSize="12" Foreground="{StaticResource TextPrimary}"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360"/>
+                        </Border>
+                        <Button x:Name="BtnBrowseRoot" Content="选择目录..." Style="{StaticResource SmallButton}" Margin="8,0,0,0" Padding="10,5" Click="BrowseRoot_Click"/>
+                        <Button x:Name="BtnRefreshHeader" Content="刷新" Style="{StaticResource SmallButton}" Margin="6,0,0,0" Padding="10,5" Click="RefreshAll_Click"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <ComboBox x:Name="CmbLanguage" Style="{StaticResource InputComboBox}" Width="110" Margin="0,0,8,0"
+                                  SelectedValuePath="Code" SelectionChanged="Language_SelectionChanged">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DisplayName}"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Button x:Name="BtnHeaderGitHub" Style="{StaticResource IconButton}"
+                                ToolTip="GitHub: https://github.com/sipeter/AudioCpp-Desktop"
+                                Tag="https://github.com/sipeter/AudioCpp-Desktop" Click="OpenExternalLink_Click">
+                            <Path Width="17" Height="17" Stretch="Uniform" Fill="#334155"
+                                  Data="M12,2A10,10 0 0,0 2,12C2,16.42 4.87,20.17 8.84,21.5C9.34,21.58 9.5,21.27 9.5,21C9.5,20.77 9.5,20.14 9.5,19.31C6.73,19.91 6.14,17.97 6.14,17.97C5.68,16.81 5.03,16.5 5.03,16.5C4.12,15.88 5.1,15.9 5.1,15.9C6.1,15.97 6.63,16.93 6.63,16.93C7.5,18.45 8.97,18 9.54,17.76C9.63,17.11 9.89,16.67 10.17,16.42C7.95,16.17 5.62,15.31 5.62,11.5C5.62,10.39 6,9.5 6.65,8.79C6.55,8.54 6.2,7.5 6.75,6.15C6.75,6.15 7.59,5.88 9.5,7.17C10.29,6.95 11.15,6.84 12,6.84C12.85,6.84 13.71,6.95 14.5,7.17C16.41,5.88 17.25,6.15 17.25,6.15C17.8,7.5 17.45,8.54 17.35,8.79C18,9.5 18.38,10.39 18.38,11.5C18.38,15.32 16.04,16.16 13.81,16.41C14.17,16.72 14.5,17.33 14.5,18.26C14.5,19.6 14.5,20.68 14.5,21C14.5,21.27 14.66,21.59 15.17,21.5C19.14,20.16 22,16.42 22,12A10,10 0 0,0 12,2Z"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
             </Grid>
         </Border>
 
         <!-- Main Tabs -->
         <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0">
             <!-- Tab 1: Server & Connection -->
-            <TabItem x:Name="TabServer" Header="  服务与手机连接  " FontSize="13.5" Padding="12,6">
+            <TabItem x:Name="TabServer" Header="服务与手机连接">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
                 <Grid Margin="0,10,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <!-- Row 0: Settings + Phone Connect -->
-                    <Grid Grid.Row="0" Margin="0,0,0,12">
+                    <Grid Grid.Row="0" x:Name="TopCardsGrid" Margin="0,0,0,12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="1.05*"/>
-                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="14"/>
                             <ColumnDefinition Width="1.25*"/>
                         </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
 
                         <!-- Server Settings Card -->
-                        <Border Grid.Column="0" Style="{StaticResource CardBorder}">
+                        <Border x:Name="ServerSettingsCard" Grid.Column="0" Grid.Row="0" Style="{StaticResource CardBorder}">
                             <StackPanel>
-                                <TextBlock x:Name="LblServerSettings" Text="服务运行参数" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10"/>
+                                <TextBlock x:Name="LblServerSettings" Style="{StaticResource SectionTitle}" Text="服务运行参数" Margin="0,0,0,12"/>
                                 <!-- 服务设置：新增 TTS/ASR 独立常驻上限与空闲卸载时间 -->
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="125"/>
+                                        <ColumnDefinition Width="130"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="38"/>
+                                        <RowDefinition Height="38"/>
+                                        <RowDefinition Height="38"/>
+                                        <RowDefinition Height="38"/>
+                                        <RowDefinition Height="38"/>
                                         <RowDefinition Height="34"/>
-                                        <RowDefinition Height="34"/>
-                                        <RowDefinition Height="34"/>
-                                        <RowDefinition Height="34"/>
-                                        <RowDefinition Height="34"/>
-                                        <RowDefinition Height="30"/>
                                     </Grid.RowDefinitions>
 
-                                    <TextBlock x:Name="LblBackend" Grid.Row="0" Grid.Column="0" Text="推理后端：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
-                                    <ComboBox x:Name="CmbBackend" Grid.Row="0" Grid.Column="1" Height="28" VerticalContentAlignment="Center" SelectionChanged="SettingsInput_Changed">
+                                    <TextBlock x:Name="LblBackend" Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="推理后端："/>
+                                    <ComboBox x:Name="CmbBackend" Grid.Row="0" Grid.Column="1" Style="{StaticResource InputComboBox}" SelectionChanged="SettingsInput_Changed">
                                         <ComboBoxItem x:Name="CbiCuda" Content="CUDA 显卡加速（推荐）" Tag="cuda"/>
                                         <ComboBoxItem x:Name="CbiCpu" Content="CPU 兼容模式" Tag="cpu"/>
                                     </ComboBox>
 
-                                    <TextBlock x:Name="LblPort" Grid.Row="1" Grid.Column="0" Text="监听端口：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
-                                    <TextBox x:Name="TxtPort" Grid.Row="1" Grid.Column="1" Height="28" VerticalContentAlignment="Center" Padding="6,0" Text="18080" LostFocus="SettingsInput_LostFocus"/>
+                                    <TextBlock x:Name="LblPort" Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="监听端口："/>
+                                    <TextBox x:Name="TxtPort" Grid.Row="1" Grid.Column="1" Style="{StaticResource InputTextBox}" Width="120" HorizontalAlignment="Left" Text="18080" LostFocus="SettingsInput_LostFocus"/>
 
-                                    <TextBlock x:Name="LblMaxTtsModels" Grid.Row="2" Grid.Column="0" Text="TTS 最大常驻：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
+                                    <TextBlock x:Name="LblMaxTtsModels" Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="TTS 最大常驻："/>
                                     <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBox x:Name="TxtMaxTtsModels" Width="50" Height="28" VerticalContentAlignment="Center" Padding="6,0" Text="1" LostFocus="SettingsInput_LostFocus"/>
-                                        <TextBlock x:Name="LblMaxTtsHint" Text="（0=不限，建议 1）" FontSize="11.5" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        <TextBox x:Name="TxtMaxTtsModels" Width="64" Style="{StaticResource InputTextBox}" Text="1" LostFocus="SettingsInput_LostFocus"/>
+                                        <TextBlock x:Name="LblMaxTtsHint" Style="{StaticResource HintText}" Text="（0=不限，建议 1）" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                     </StackPanel>
 
-                                    <TextBlock x:Name="LblMaxAsrModels" Grid.Row="3" Grid.Column="0" Text="ASR 最大常驻：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
+                                    <TextBlock x:Name="LblMaxAsrModels" Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="ASR 最大常驻："/>
                                     <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBox x:Name="TxtMaxAsrModels" Width="50" Height="28" VerticalContentAlignment="Center" Padding="6,0" Text="1" LostFocus="SettingsInput_LostFocus"/>
-                                        <TextBlock x:Name="LblMaxAsrHint" Text="（0=不限，建议 1）" FontSize="11.5" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        <TextBox x:Name="TxtMaxAsrModels" Width="64" Style="{StaticResource InputTextBox}" Text="1" LostFocus="SettingsInput_LostFocus"/>
+                                        <TextBlock x:Name="LblMaxAsrHint" Style="{StaticResource HintText}" Text="（0=不限，建议 1）" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                     </StackPanel>
 
-                                    <TextBlock x:Name="LblIdleUnload" Grid.Row="4" Grid.Column="0" Text="空闲卸载(分钟)：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
+                                    <TextBlock x:Name="LblIdleUnload" Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="空闲卸载(分钟)："/>
                                     <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBox x:Name="TxtIdleUnloadMinutes" Width="50" Height="28" VerticalContentAlignment="Center" Padding="6,0" Text="5" LostFocus="SettingsInput_LostFocus"/>
-                                        <TextBlock x:Name="LblIdleUnloadHint" Text="（空闲后释放显存，0=不卸载）" FontSize="11.5" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        <TextBox x:Name="TxtIdleUnloadMinutes" Width="64" Style="{StaticResource InputTextBox}" Text="5" LostFocus="SettingsInput_LostFocus"/>
+                                        <TextBlock x:Name="LblIdleUnloadHint" Style="{StaticResource HintText}" Text="（空闲后释放显存，0=不卸载）" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                     </StackPanel>
 
                                     <CheckBox x:Name="ChkMinimizeToTray" Grid.Row="5" Grid.ColumnSpan="2" Content="关闭窗口时最小化到系统托盘（服务继续在后台运行）"
-                                              IsChecked="True" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" Click="SettingsInput_Changed"/>
+                                              IsChecked="True" VerticalAlignment="Center" Click="SettingsInput_Changed"/>
                                 </Grid>
                             </StackPanel>
                         </Border>
 
                         <!-- Phone Connection Card -->
-                        <Border Grid.Column="2" Style="{StaticResource CardBorder}">
+                        <Border x:Name="PhoneConnectCard" Grid.Column="2" Grid.Row="0" Style="{StaticResource CardBorder}">
                             <StackPanel>
-                                <TextBlock x:Name="LblPhoneConnect" Text="CloneTTS 手机端接入信息（OpenAI 兼容模式）" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10"/>
+                                <TextBlock x:Name="LblPhoneConnect" Style="{StaticResource SectionTitle}" Text="CloneTTS 手机端接入信息（OpenAI 兼容模式）" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
-                                <Grid Margin="0,0,0,8">
+                                <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="95"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="LblLanUrl" Grid.Column="0" Text="局域网地址：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
-                                    <TextBox x:Name="TxtLanUrl" Grid.Column="1" IsReadOnly="True" Height="28" VerticalContentAlignment="Center" Padding="8,0" Background="#F8FAFC" FontFamily="Consolas"/>
-                                    <Button x:Name="BtnCopyLanUrl" Grid.Column="2" Content="复制地址" Style="{StaticResource SecondaryButton}" Padding="10,4" Margin="8,0,0,0" Click="CopyLanUrl_Click"/>
+                                    <TextBlock x:Name="LblLanUrl" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="局域网地址："/>
+                                    <TextBox x:Name="TxtLanUrl" Grid.Column="1" Style="{StaticResource InputTextBox}" IsReadOnly="True" FontFamily="Consolas"/>
+                                    <Button x:Name="BtnCopyLanUrl" Grid.Column="2" Content="复制地址" Style="{StaticResource SmallButton}" Margin="8,0,0,0" Padding="10,5" Click="CopyLanUrl_Click"/>
                                 </Grid>
 
-                                <Grid x:Name="LanIpv6Row" Margin="0,0,0,8" Visibility="Collapsed">
+                                <Grid x:Name="LanIpv6Row" Margin="0,0,0,10" Visibility="Collapsed">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="95"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="LblLanUrlIpv6" Grid.Column="0" Text="IPv6 地址：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
-                                    <TextBox x:Name="TxtLanUrlIpv6" Grid.Column="1" IsReadOnly="True" Height="28" VerticalContentAlignment="Center" Padding="8,0" Background="#F8FAFC" FontFamily="Consolas"/>
-                                    <Button x:Name="BtnCopyLanUrlIpv6" Grid.Column="2" Content="复制地址" Style="{StaticResource SecondaryButton}" Padding="10,4" Margin="8,0,0,0" Click="CopyLanUrlIpv6_Click"/>
+                                    <TextBlock x:Name="LblLanUrlIpv6" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="IPv6 地址："/>
+                                    <TextBox x:Name="TxtLanUrlIpv6" Grid.Column="1" Style="{StaticResource InputTextBox}" IsReadOnly="True" FontFamily="Consolas"/>
+                                    <Button x:Name="BtnCopyLanUrlIpv6" Grid.Column="2" Content="复制地址" Style="{StaticResource SmallButton}" Margin="8,0,0,0" Padding="10,5" Click="CopyLanUrlIpv6_Click"/>
                                 </Grid>
 
-                                <TextBlock x:Name="LblModelChipsHint" Text="已识别模型 ID（点击任意标签可直接复制填入手机端「模型」栏）：" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,2,0,6"/>
+                                <TextBlock x:Name="LblModelChipsHint" Style="{StaticResource HintText}" Text="已识别模型 ID（点击任意标签可直接复制填入手机端「模型」栏）：" Margin="0,2,0,8"/>
                                 <ItemsControl x:Name="InstalledModelChips">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
@@ -164,20 +203,20 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Button Content="{Binding Id}" Tag="{Binding Id}" Style="{StaticResource SecondaryButton}"
-                                                    Padding="10,4" Margin="0,0,6,6" FontFamily="Consolas" FontSize="12"
+                                            <Button Content="{Binding Id}" Tag="{Binding Id}" Style="{StaticResource SmallButton}"
+                                                    Padding="10,5" Margin="0,0,6,6" FontFamily="Consolas"
                                                     ToolTip="{Binding ChipToolTip}" Click="CopyModelId_Click"/>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <TextBlock x:Name="NoModelsHint" Text="当前 models 目录为空，请先切到「模型管理」下载至少一个 GGUF 模型。"
-                                           FontSize="12" Foreground="{StaticResource AccentAmber}" Visibility="Collapsed"/>
+                                <TextBlock x:Name="NoModelsHint" Style="{StaticResource HintText}" Text="当前 models 目录为空，请先切到「模型管理」下载至少一个 GGUF 模型。"
+                                           Foreground="{StaticResource AccentAmber}" Visibility="Collapsed" Margin="0,4,0,0"/>
                             </StackPanel>
                         </Border>
                     </Grid>
 
                     <!-- Row 1: Quick Local Synthesis Test -->
-                    <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,12" Padding="14,10">
+                    <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,12" Padding="16,12">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -187,75 +226,81 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="LblTestModel" Grid.Column="0" Text="快捷试听  模型：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0"/>
-                            <ComboBox x:Name="CmbTestModel" Grid.Column="1" Height="28" VerticalContentAlignment="Center" Margin="0,0,10,0"/>
-                            <TextBlock x:Name="LblTestVoice" Grid.Column="2" Text="音色：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0"/>
-                            <ComboBox x:Name="CmbTestVoice" Grid.Column="3" Height="28" VerticalContentAlignment="Center" Margin="0,0,10,0"/>
-                            <TextBox x:Name="TxtTestInput" Grid.Column="4" Height="28" VerticalContentAlignment="Center" Padding="8,0" Margin="0,0,10,0"
+                            <TextBlock x:Name="LblTestModel" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="快捷试听  模型：" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="CmbTestModel" Grid.Column="1" Style="{StaticResource InputComboBox}" Margin="0,0,12,0"/>
+                            <TextBlock x:Name="LblTestVoice" Grid.Column="2" Style="{StaticResource FieldLabel}" Text="音色：" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="CmbTestVoice" Grid.Column="3" Style="{StaticResource InputComboBox}" Margin="0,0,12,0"/>
+                            <TextBox x:Name="TxtTestInput" Grid.Column="4" Style="{StaticResource InputTextBox}" Margin="0,0,12,0"
                                      Text="你好，欢迎使用 CloneTTS 电脑端音频合成服务。"/>
-                            <Button x:Name="BtnTestSpeak" Grid.Column="5" Content="🔊 合成试听" Style="{StaticResource PrimaryButton}" Padding="14,5" Click="TestSpeak_Click"/>
+                            <Button x:Name="BtnTestSpeak" Grid.Column="5" Content="🔊 合成试听" Style="{StaticResource PrimaryButton}" Padding="14,7" Click="TestSpeak_Click"/>
                         </Grid>
                     </Border>
 
-                    <!-- Row 2: Live Logs -->
-                    <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="12">
+                    <!-- Row 2: Live Logs（高度由 AdaptiveLogView 根据日志内容自适应） -->
+                    <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="16,12">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
-                            <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                                <TextBlock x:Name="LblLiveLogs" Text="实时服务日志" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
-                                <Button x:Name="BtnClearLogs" DockPanel.Dock="Right" HorizontalAlignment="Right" Content="清空日志" Style="{StaticResource SecondaryButton}" Padding="10,3" FontSize="12" Click="ClearLogs_Click"/>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                <TextBlock x:Name="LblLiveLogs" Style="{StaticResource SectionTitle}" Text="实时服务日志" VerticalAlignment="Center"/>
+                                <Button x:Name="BtnClearLogs" DockPanel.Dock="Right" HorizontalAlignment="Right" Content="清空日志" Style="{StaticResource SmallButton}" Padding="10,4" Click="ClearLogs_Click"/>
                             </DockPanel>
-                            <TextBox x:Name="TxtLogs" Grid.Row="1" IsReadOnly="True" TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                     Background="#0F172A" Foreground="#E2E8F0" BorderThickness="0" Padding="10"
-                                     FontFamily="Consolas" FontSize="12"/>
+                            <Border Grid.Row="1" Background="{StaticResource LogBg}" BorderBrush="{StaticResource LogBorder}" BorderThickness="1" CornerRadius="9" Padding="1">
+                                <controls:AdaptiveLogView x:Name="TxtLogs" IsReadOnly="True"
+                                                          MinAutoHeight="72" MaxAutoHeight="260" SmoothDurationMs="160"
+                                                          Background="Transparent" Foreground="{StaticResource LogForeground}" BorderThickness="0" Padding="10,8"
+                                                          FontFamily="Consolas" FontSize="12"/>
+                            </Border>
                         </Grid>
                     </Border>
                 </Grid>
+                </ScrollViewer>
             </TabItem>
 
             <!-- Tab 2: Model Manager -->
-            <TabItem x:Name="TabModels" Header="  模型管理与下载  " FontSize="13.5" Padding="12,6">
+            <TabItem x:Name="TabModels" Header="模型管理与下载">
                 <Border Style="{StaticResource CardBorder}" Margin="0,10,0,0">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock x:Name="LblDlSource" Text="下载源：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0"/>
-                                <ComboBox x:Name="CmbDownloadSource" Width="240" Height="30" VerticalContentAlignment="Center" SelectionChanged="SettingsInput_Changed">
+                        <WrapPanel Grid.Row="0" Margin="0,0,0,9" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,14,4" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblDlSource" Style="{StaticResource FieldLabel}" Text="下载源：" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="CmbDownloadSource" Style="{StaticResource InputComboBox}" Width="250" SelectionChanged="SettingsInput_Changed">
                                     <ComboBoxItem x:Name="CbiMs" Content="魔搭 ModelScope 国内镜像（推荐）" Tag="modelscope"/>
                                     <ComboBoxItem x:Name="CbiMirror" Content="HuggingFace 国内加速镜像 (hf-mirror.com，完整目录)" Tag="hfmirror"/>
                                     <ComboBoxItem x:Name="CbiHf" Content="HuggingFace 官方源（海外直连）" Tag="huggingface"/>
                                 </ComboBox>
-                                <TextBlock x:Name="LblModelsDir" Text="模型目录：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="12,0,5,0"/>
-                                <TextBox x:Name="TxtModelsDir" Width="230" Height="28" VerticalContentAlignment="Center" Padding="6,0"
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,12,4" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblModelsDir" Style="{StaticResource FieldLabel}" Text="模型目录：" Margin="0,0,6,0"/>
+                                <TextBox x:Name="TxtModelsDir" Style="{StaticResource InputTextBox}" Width="240"
                                          ToolTip="模型目录（可手动输入或点击「自动扫描」）"
                                          LostFocus="ModelsDirInput_LostFocus" KeyDown="PathInput_KeyDown"/>
                             </StackPanel>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button x:Name="BtnScanModelsDir" Content="自动扫描" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="ScanModelsDir_Click"/>
-                                <Button x:Name="BtnBrowseModelsDir" Content="更换模型目录..." Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="BrowseModelsDir_Click"/>
-                                <Button x:Name="BtnOpenModelsDir" Content="打开目录" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="OpenModelsDir_Click"/>
-                                <Button x:Name="BtnRefreshModels" Content="刷新" Style="{StaticResource SecondaryButton}" Click="RefreshAll_Click"/>
-                            </StackPanel>
-                        </DockPanel>
+                            <Button x:Name="BtnScanModelsDir" Content="自动扫描" Style="{StaticResource SecondaryButton}" Margin="0,0,6,4" Click="ScanModelsDir_Click"/>
+                            <Button x:Name="BtnBrowseModelsDir" Content="更换模型目录..." Style="{StaticResource SecondaryButton}" Margin="0,0,6,4" Click="BrowseModelsDir_Click"/>
+                            <Button x:Name="BtnOpenModelsDir" Content="打开目录" Style="{StaticResource SecondaryButton}" Margin="0,0,6,4" Click="OpenModelsDir_Click"/>
+                            <Button x:Name="BtnRefreshModels" Content="刷新" Style="{StaticResource SecondaryButton}" Margin="0,0,0,4" Click="RefreshAll_Click"/>
+                        </WrapPanel>
 
-                        <DockPanel Grid.Row="1" Margin="0,0,0,10">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock x:Name="LblModelSearch" Text="搜索模型：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0"/>
-                                <!-- 模型筛选栏：下载源、搜索、默认版本、语言分类与参考类型 -->
-                                <TextBox x:Name="TxtModelSearch" Width="160" Height="28" VerticalContentAlignment="Center" Padding="8,0" TextChanged="ModelSearch_Changed"/>
-                                <CheckBox x:Name="ChkDefaultOnly" Content="仅显示默认版本" IsChecked="True" Margin="10,0,0,0" VerticalAlignment="Center" Checked="CatalogFilter_Changed" Unchecked="CatalogFilter_Changed"/>
-                                <TextBlock x:Name="LblLanguageFilter" Text="语言分类：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="12,0,0,0"/>
-                                <ComboBox x:Name="CmbLanguageFilter" Width="130" Height="28" VerticalContentAlignment="Center" Margin="5,0,0,0" SelectionChanged="CatalogFilter_Changed">
+                        <WrapPanel Grid.Row="1" Margin="0,0,0,4" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,14,4" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblModelSearch" Style="{StaticResource FieldLabel}" Text="搜索模型：" Margin="0,0,6,0"/>
+                                <!-- 模型筛选栏：搜索、默认版本、语言分类与参考类型 -->
+                                <TextBox x:Name="TxtModelSearch" Style="{StaticResource InputTextBox}" Width="180" TextChanged="ModelSearch_Changed"/>
+                            </StackPanel>
+                            <CheckBox x:Name="ChkDefaultOnly" Content="仅显示默认版本" IsChecked="True" Margin="0,0,14,4" VerticalAlignment="Center" Checked="CatalogFilter_Changed" Unchecked="CatalogFilter_Changed"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,14,4" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblLanguageFilter" Style="{StaticResource FieldLabel}" Text="语言分类：" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="CmbLanguageFilter" Style="{StaticResource InputComboBox}" Width="136" SelectionChanged="CatalogFilter_Changed">
                                     <ComboBoxItem x:Name="CbiLangAll" Tag="all" Content="全部语言" IsSelected="True"/>
                                     <ComboBoxItem x:Name="CbiLangZh" Tag="zh" Content="支持中文"/>
                                     <ComboBoxItem x:Name="CbiLangEn" Tag="en" Content="支持英文"/>
@@ -263,8 +308,10 @@
                                     <ComboBoxItem x:Name="CbiLangOther" Tag="other" Content="仅其他语言"/>
                                     <ComboBoxItem x:Name="CbiLangAuto" Tag="auto" Content="自动识别"/>
                                 </ComboBox>
-                                <TextBlock x:Name="LblReferenceFilter" Text="参考类型：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="12,0,0,0"/>
-                                <ComboBox x:Name="CmbReferenceFilter" Width="135" Height="28" VerticalContentAlignment="Center" Margin="5,0,0,0" SelectionChanged="CatalogFilter_Changed">
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblReferenceFilter" Style="{StaticResource FieldLabel}" Text="参考类型：" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="CmbReferenceFilter" Style="{StaticResource InputComboBox}" Width="140" SelectionChanged="CatalogFilter_Changed">
                                     <ComboBoxItem x:Name="CbiRefAll" Tag="all" Content="全部参考类型" IsSelected="True"/>
                                     <ComboBoxItem x:Name="CbiRefCross" Tag="cross" Content="跨语种克隆"/>
                                     <ComboBoxItem x:Name="CbiRefClone" Tag="clone" Content="参考音频克隆"/>
@@ -273,15 +320,17 @@
                                     <ComboBoxItem x:Name="CbiRefNone" Tag="none" Content="无参考音色"/>
                                 </ComboBox>
                             </StackPanel>
-                            <TextBlock x:Name="TxtCatalogStatus" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                       FontSize="12" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
-                        </DockPanel>
+                        </WrapPanel>
+
+                        <TextBlock x:Name="TxtCatalogStatus" Grid.Row="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                   FontSize="11.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
 
                         <!-- 模型列表拆分为内置推荐、TTS、ASR 三个独立标签栏 -->
-                        <TabControl x:Name="ModelTypeTabs" Grid.Row="2" Background="Transparent" BorderThickness="0" SelectionChanged="ModelTypeTabs_SelectionChanged">
+                        <TabControl x:Name="ModelTypeTabs" Grid.Row="3" Background="Transparent" BorderThickness="0" SelectionChanged="ModelTypeTabs_SelectionChanged">
                             <!-- 内置推荐：仅显示 8 个内置精选模型 -->
-                            <TabItem x:Name="TabModelsRecommended" Header="  内置推荐  " FontSize="13" Padding="10,4">
+                            <TabItem x:Name="TabModelsRecommended" Header="内置推荐">
                                 <DataGrid x:Name="ModelGridRec" AutoGenerateColumns="False" CanUserAddRows="False"
+                                          ScrollViewer.PanningMode="Both"
                                           IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                                           EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
                                           RowHeight="46" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}">
@@ -314,7 +363,7 @@
                                                 <DataTemplate>
                                                     <StackPanel VerticalAlignment="Center" Margin="4,0">
                                                         <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
-                                                        <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Height="6" Margin="0,3,0,0"/>
+                                                        <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Style="{StaticResource DownloadProgressBar}" Margin="0,3,0,0"/>
                                                     </StackPanel>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
@@ -323,7 +372,7 @@
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
-                                                            Style="{StaticResource SecondaryButton}" Click="ModelAction_Click"/>
+                                                            Style="{StaticResource SmallButton}" Click="ModelAction_Click"/>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
@@ -331,8 +380,9 @@
                                 </DataGrid>
                             </TabItem>
                             <!-- TTS 模型栏：含语言支持、参考文本要求、参考类型列 -->
-                            <TabItem x:Name="TabModelsTts" Header="  TTS 模型  " FontSize="13" Padding="10,4">
+                            <TabItem x:Name="TabModelsTts" Header="TTS 模型">
                                 <DataGrid x:Name="ModelGridTts" AutoGenerateColumns="False" CanUserAddRows="False"
+                                          ScrollViewer.PanningMode="Both"
                                           IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                                           EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
                                           RowHeight="46" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}">
@@ -365,7 +415,7 @@
                                                 <DataTemplate>
                                                     <StackPanel VerticalAlignment="Center" Margin="4,0">
                                                         <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
-                                                        <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Height="6" Margin="0,3,0,0"/>
+                                                        <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Style="{StaticResource DownloadProgressBar}" Margin="0,3,0,0"/>
                                                     </StackPanel>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
@@ -374,7 +424,7 @@
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
-                                                            Style="{StaticResource SecondaryButton}" Click="ModelAction_Click"/>
+                                                            Style="{StaticResource SmallButton}" Click="ModelAction_Click"/>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
@@ -382,8 +432,9 @@
                                 </DataGrid>
                             </TabItem>
                             <!-- ASR 模型栏：仅显示上游 ASR 模型，不展示参考类型列 -->
-                            <TabItem x:Name="TabModelsAsr" Header="  ASR 模型  " FontSize="13" Padding="10,4">
+                            <TabItem x:Name="TabModelsAsr" Header="ASR 模型">
                                 <DataGrid x:Name="ModelGridAsr" AutoGenerateColumns="False" CanUserAddRows="False"
+                                          ScrollViewer.PanningMode="Both"
                                           IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                                           EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
                                           RowHeight="46" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}">
@@ -407,7 +458,7 @@
                                                 <DataTemplate>
                                                     <StackPanel VerticalAlignment="Center" Margin="4,0">
                                                         <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
-                                                        <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Height="6" Margin="0,3,0,0"/>
+                                                        <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Style="{StaticResource DownloadProgressBar}" Margin="0,3,0,0"/>
                                                     </StackPanel>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
@@ -416,7 +467,7 @@
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
-                                                            Style="{StaticResource SecondaryButton}" Click="ModelAction_Click"/>
+                                                            Style="{StaticResource SmallButton}" Click="ModelAction_Click"/>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
@@ -429,7 +480,7 @@
             </TabItem>
 
             <!-- Tab 3: Voice Library -->
-            <TabItem x:Name="TabVoices" Header="  参考音色库 (voice-library)  " FontSize="13.5" Padding="12,6">
+            <TabItem x:Name="TabVoices" Header="参考音色库 (voice-library)">
                 <Border Style="{StaticResource CardBorder}" Margin="0,10,0,0">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -439,34 +490,33 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                            <StackPanel Orientation="Horizontal">
-                                <Button x:Name="BtnImportVoice" Content="+ 导入参考音频 (.wav / .mp3 / .m4a)" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="ImportVoice_Click"/>
-                                <Button x:Name="BtnSavePrompts" Content="💾 保存全部参考文本" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="SavePrompts_Click"/>
-                                <TextBlock x:Name="LblAsrModel" Text="ASR:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="4,0,4,0"/>
-                                <ComboBox x:Name="CmbAsrModel" Width="125" Height="28" VerticalContentAlignment="Center" Margin="0,0,6,0"/>
-                                <Button x:Name="BtnTranscribeEmpty" Content="✨ 识别空白文本" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="TranscribeEmpty_Click"/>
+                        <WrapPanel Grid.Row="0" Margin="0,0,0,9" VerticalAlignment="Center">
+                            <Button x:Name="BtnImportVoice" Content="+ 导入参考音频 (.wav / .mp3 / .m4a)" Style="{StaticResource PrimaryButton}" Margin="0,0,8,4" Click="ImportVoice_Click"/>
+                            <Button x:Name="BtnSavePrompts" Content="💾 保存全部参考文本" Style="{StaticResource SecondaryButton}" Margin="0,0,12,4" Click="SavePrompts_Click"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,10,4" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblAsrModel" Style="{StaticResource FieldLabel}" Text="ASR:" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="CmbAsrModel" Style="{StaticResource InputComboBox}" Width="130"/>
                             </StackPanel>
-                            <Button x:Name="BtnRefreshVoices" DockPanel.Dock="Right" HorizontalAlignment="Right" Content="刷新音色" Style="{StaticResource SecondaryButton}" Click="RefreshAll_Click"/>
-                        </DockPanel>
+                            <Button x:Name="BtnTranscribeEmpty" Content="✨ 识别空白文本" Style="{StaticResource SecondaryButton}" Margin="0,0,8,4" Click="TranscribeEmpty_Click"/>
+                            <Button x:Name="BtnRefreshVoices" Content="刷新音色" Style="{StaticResource SecondaryButton}" Margin="0,0,0,4" Click="RefreshAll_Click"/>
+                        </WrapPanel>
 
-                        <DockPanel Grid.Row="1" Margin="0,0,0,8">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock x:Name="LblVoiceDir" Text="参考音频目录：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,5,0"/>
-                                <TextBox x:Name="TxtVoiceDir" Width="340" Height="28" VerticalContentAlignment="Center" Padding="6,0"
+                        <WrapPanel Grid.Row="1" Margin="0,0,0,8" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,12,4" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblVoiceDir" Style="{StaticResource FieldLabel}" Text="参考音频目录：" Margin="0,0,6,0"/>
+                                <TextBox x:Name="TxtVoiceDir" Style="{StaticResource InputTextBox}" Width="350"
                                          ToolTip="参考音频目录（可手动输入或点击「自动扫描」）"
                                          LostFocus="VoiceDirInput_LostFocus" KeyDown="PathInput_KeyDown"/>
                             </StackPanel>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button x:Name="BtnScanVoiceDir" Content="自动扫描" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="ScanVoiceDir_Click"/>
-                                <Button x:Name="BtnBrowseVoiceDir" Content="更换目录..." Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="BrowseVoiceDir_Click"/>
-                                <Button x:Name="BtnOpenVoiceDir" Content="打开" Style="{StaticResource SecondaryButton}" Click="OpenVoiceDir_Click"/>
-                            </StackPanel>
-                        </DockPanel>
+                            <Button x:Name="BtnScanVoiceDir" Content="自动扫描" Style="{StaticResource SecondaryButton}" Margin="0,0,6,4" Click="ScanVoiceDir_Click"/>
+                            <Button x:Name="BtnBrowseVoiceDir" Content="更换目录..." Style="{StaticResource SecondaryButton}" Margin="0,0,6,4" Click="BrowseVoiceDir_Click"/>
+                            <Button x:Name="BtnOpenVoiceDir" Content="打开" Style="{StaticResource SecondaryButton}" Margin="0,0,0,4" Click="OpenVoiceDir_Click"/>
+                        </WrapPanel>
 
-                        <TextBlock x:Name="VoiceDirHintText" Grid.Row="2" Margin="0,0,0,10" FontSize="12" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Text=""/>
+                        <TextBlock x:Name="VoiceDirHintText" Grid.Row="2" Margin="0,0,0,10" Style="{StaticResource HintText}" TextWrapping="Wrap" Text=""/>
 
                         <DataGrid x:Name="VoicesGrid" Grid.Row="3" AutoGenerateColumns="False" CanUserAddRows="False"
+                                  ScrollViewer.PanningMode="Both"
                                   HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                                   RowHeight="40" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}">
                             <DataGrid.Columns>
@@ -476,14 +526,14 @@
                                 <DataGridTemplateColumn x:Name="ColVoiceAsr" Header="识别" Width="72">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Button Content="ASR" Tag="{Binding}" Style="{StaticResource SecondaryButton}" Padding="8,3" Margin="4" Click="TranscribeSingleVoice_Click"/>
+                                            <Button Content="ASR" Tag="{Binding}" Style="{StaticResource SmallButton}" Padding="8,3" Margin="4" Click="TranscribeSingleVoice_Click"/>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTemplateColumn x:Name="ColVoicePlay" Header="试听" Width="72">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Button Content="▶" Tag="{Binding}" Style="{StaticResource SecondaryButton}" Padding="10,3" Margin="4" Click="PlayVoiceRef_Click"/>
+                                            <Button Content="▶" Tag="{Binding}" Style="{StaticResource SmallButton}" Padding="10,3" Margin="4" Click="PlayVoiceRef_Click"/>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
@@ -494,7 +544,7 @@
             </TabItem>
 
             <!-- Tab 4: About -->
-            <TabItem x:Name="TabAbout" Header="  关于  " FontSize="13.5" Padding="12,6">
+            <TabItem x:Name="TabAbout" Header="关于">
                 <Border Style="{StaticResource CardBorder}" Margin="0,10,0,0" Padding="24,22">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel MaxWidth="820" HorizontalAlignment="Left">
@@ -508,14 +558,14 @@
                                        VerticalAlignment="Top" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <StackPanel Grid.Column="1">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AboutTitle" Text="AudioCpp Desktop" FontSize="22" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
-                                        <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="10" Padding="9,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="AboutTitle" Style="{StaticResource PageTitle}" FontSize="22" Text="AudioCpp Desktop"/>
+                                        <Border Style="{StaticResource PillBadgeBlue}" Margin="10,0,0,0">
                                             <TextBlock x:Name="AboutVersionBadge" Text="v0.1.0" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}" FontFamily="Consolas"/>
                                         </Border>
-                                        <Border Background="#F0FDF4" BorderBrush="#BBF7D0" BorderThickness="1" CornerRadius="10" Padding="9,2" Margin="6,0,0,0" VerticalAlignment="Center">
+                                        <Border Style="{StaticResource PillBadgeGreen}" Margin="6,0,0,0">
                                             <TextBlock Text="Apache-2.0" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentGreen}" FontFamily="Consolas"/>
                                         </Border>
-                                        <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="9,2" Margin="6,0,0,0" VerticalAlignment="Center">
+                                        <Border Style="{StaticResource PillBadge}" Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" Margin="6,0,0,0">
                                             <TextBlock x:Name="AboutEngineBadge" Text="audio.cpp v0.9.9" FontSize="11.5" Foreground="{StaticResource TextSecondary}" FontFamily="Consolas"/>
                                         </Border>
                                     </StackPanel>
@@ -524,8 +574,8 @@
                             </Grid>
 
                             <!-- 2x2 Link Cards -->
-                            <TextBlock x:Name="AboutLinksHeader" Text="相关项目与模型镜像" FontSize="14.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10"/>
-                            <UniformGrid Columns="2" Margin="0,0,0,18">
+                            <TextBlock x:Name="AboutLinksHeader" Style="{StaticResource SectionTitle}" FontSize="14.5" Text="相关项目与模型镜像" Margin="0,0,0,10"/>
+                            <UniformGrid x:Name="AboutLinksGrid" Columns="2" Margin="0,0,0,18">
                                 <Button Style="{StaticResource LinkCardButton}" Margin="0,0,10,10"
                                         Tag="https://github.com/sipeter/AudioCpp-Desktop" Click="OpenExternalLink_Click">
                                     <DockPanel>

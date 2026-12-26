@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Media;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -58,10 +59,19 @@ public partial class MainWindow : Window
     private string _displayedVoiceDir = string.Empty;
     private bool _updatingPathInputs;
     private string _loggedScanSignature = string.Empty;
+    private bool _compactLayout;
+    // 触控交互状态：触控期间隐藏指针，全部手指抬起后短暂延时再恢复鼠标指针
+    private readonly HashSet<int> _activeTouchIds = [];
+    private readonly System.Windows.Threading.DispatcherTimer _touchCursorRestoreTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(180)
+    };
+    private bool _touchCursorHidden;
 
     public MainWindow()
     {
         InitializeComponent();
+        InitTouchInteraction();
         // 为内置推荐 / TTS / ASR 三个列表分别创建视图，并绑定到各自 DataGrid
         _recommendedCatalogView = new ListCollectionView(_catalog);
         _ttsCatalogView = new ListCollectionView(_catalog);
@@ -90,6 +100,7 @@ public partial class MainWindow : Window
         InitTrayIcon();
         ApplySettingsToUi();
         ApplyLanguage();
+        ApplyResponsiveLayout(Width, Height);
         _initializing = false;
 
         RefreshWorkspaceState();
@@ -372,6 +383,208 @@ public partial class MainWindow : Window
         ExitCompletely();
     }
 
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ApplyResponsiveLayout(e.NewSize.Width, e.NewSize.Height);
+    }
+
+    private void InitTouchInteraction()
+    {
+        PreviewTouchDown += Window_PreviewTouchDown;
+        PreviewTouchMove += Window_PreviewTouchMove;
+        PreviewTouchUp += Window_PreviewTouchUp;
+        PreviewStylusMove += Window_PreviewStylusMove;
+        PreviewStylusUp += Window_PreviewStylusUp;
+        PreviewMouseMove += Window_PreviewMouseMove;
+        // 同时监听全局 Touch.FrameReported，覆盖 ComboBox 弹出层等独立视觉树中的触控
+        System.Windows.Input.Touch.FrameReported += OnTouchFrameReported;
+        _touchCursorRestoreTimer.Tick += (_, _) =>
+        {
+            if (_activeTouchIds.Count > 0) return;
+            _touchCursorRestoreTimer.Stop();
+            ReleaseTouchCursor();
+        };
+        Deactivated += (_, _) =>
+        {
+            // 窗口失去焦点时清理触控状态，避免指针一直保持隐藏
+            _activeTouchIds.Clear();
+            _touchCursorRestoreTimer.Stop();
+            ReleaseTouchCursor();
+        };
+    }
+
+    private void OnTouchFrameReported(object? sender, System.Windows.Input.TouchFrameEventArgs e)
+    {
+        try
+        {
+            var points = e.GetTouchPoints(null);
+            if (points is null || points.Count == 0) return;
+            foreach (System.Windows.Input.TouchPoint point in points)
+            {
+                var id = point.TouchDevice.Id;
+                if (point.Action == System.Windows.Input.TouchAction.Down || point.Action == System.Windows.Input.TouchAction.Move)
+                {
+                    _activeTouchIds.Add(id);
+                    HideTouchCursor();
+                }
+                else if (point.Action == System.Windows.Input.TouchAction.Up)
+                {
+                    _activeTouchIds.Remove(id);
+                }
+            }
+            if (_activeTouchIds.Count == 0 && points.Count > 0)
+            {
+                ScheduleTouchCursorRestore();
+            }
+        }
+        catch
+        {
+            // 个别触摸设备报告异常时不影响正常界面操作
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCursor(IntPtr hCursor);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr LoadCursor(IntPtr hInstance, int lpCursorName);
+
+    private const int IdcArrow = 32512;
+
+    private void Window_PreviewTouchDown(object? sender, System.Windows.Input.TouchEventArgs e)
+    {
+        _activeTouchIds.Add(e.TouchDevice.Id);
+        HideTouchCursor();
+    }
+
+    private void Window_PreviewTouchMove(object? sender, System.Windows.Input.TouchEventArgs e)
+    {
+        // 触摸移动（含滚动/拖动）期间持续隐藏指针
+        _activeTouchIds.Add(e.TouchDevice.Id);
+        HideTouchCursor();
+    }
+
+    private void Window_PreviewTouchUp(object? sender, System.Windows.Input.TouchEventArgs e)
+    {
+        _activeTouchIds.Remove(e.TouchDevice.Id);
+        if (_activeTouchIds.Count == 0)
+        {
+            ScheduleTouchCursorRestore();
+        }
+    }
+
+    private void Window_PreviewStylusMove(object sender, System.Windows.Input.StylusEventArgs e)
+    {
+        if (IsTouchStylus(e.StylusDevice))
+        {
+            HideTouchCursor();
+        }
+    }
+
+    private void Window_PreviewStylusUp(object sender, System.Windows.Input.StylusEventArgs e)
+    {
+        if (IsTouchStylus(e.StylusDevice) && _activeTouchIds.Count == 0)
+        {
+            ScheduleTouchCursorRestore();
+        }
+    }
+
+    private void Window_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (IsTouchStylus(e.StylusDevice))
+        {
+            HideTouchCursor();
+            return;
+        }
+        if (e.StylusDevice is null && _activeTouchIds.Count == 0 && _touchCursorHidden)
+        {
+            // 物理鼠标重新移动时立即恢复常规指针与悬停反馈
+            _touchCursorRestoreTimer.Stop();
+            ReleaseTouchCursor();
+        }
+    }
+
+    private static bool IsTouchStylus(System.Windows.Input.StylusDevice? stylus)
+    {
+        try
+        {
+            return stylus?.TabletDevice?.Type == System.Windows.Input.TabletDeviceType.Touch;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void HideTouchCursor()
+    {
+        _touchCursorRestoreTimer.Stop();
+        if (_touchCursorHidden) return;
+        System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.None;
+        // 同步隐藏原生窗口光标，避免触控提升为鼠标事件时闪现指针
+        try { SetCursor(IntPtr.Zero); } catch { }
+        _touchCursorHidden = true;
+    }
+
+    private void ScheduleTouchCursorRestore()
+    {
+        _touchCursorRestoreTimer.Stop();
+        _touchCursorRestoreTimer.Start();
+    }
+
+    private void ReleaseTouchCursor()
+    {
+        if (!_touchCursorHidden) return;
+        if (System.Windows.Input.Mouse.OverrideCursor == System.Windows.Input.Cursors.None)
+        {
+            System.Windows.Input.Mouse.OverrideCursor = null;
+        }
+        try { SetCursor(LoadCursor(IntPtr.Zero, IdcArrow)); } catch { }
+        _touchCursorHidden = false;
+    }
+
+    private void ApplyResponsiveLayout(double width, double height)
+    {
+        // 仅当窗口较窄且高度充足时垂直堆叠顶部卡片，避免内容在矮窗口中溢出；
+        // 窄且矮的窗口保持左右并排以确保日志区域仍然可见。
+        var compact = width < 960 && height >= 840;
+        if (_compactLayout == compact) return;
+        _compactLayout = compact;
+
+        // 通过 FindName 获取 XAML 中的命名元素，避免依赖设计器/旧增量生成的字段
+        var settingsCard = FindName("ServerSettingsCard") as Border;
+        var phoneCard = FindName("PhoneConnectCard") as Border;
+        if (settingsCard is not null && phoneCard is not null)
+        {
+            if (compact)
+            {
+                // 窄窗口：顶部两张卡片垂直堆叠
+                Grid.SetColumn(settingsCard, 0);
+                Grid.SetColumnSpan(settingsCard, 3);
+                Grid.SetRow(settingsCard, 0);
+                Grid.SetColumn(phoneCard, 0);
+                Grid.SetColumnSpan(phoneCard, 3);
+                Grid.SetRow(phoneCard, 1);
+                phoneCard.Margin = new Thickness(0, 12, 0, 0);
+            }
+            else
+            {
+                Grid.SetColumn(settingsCard, 0);
+                Grid.SetColumnSpan(settingsCard, 1);
+                Grid.SetRow(settingsCard, 0);
+                Grid.SetColumn(phoneCard, 2);
+                Grid.SetColumnSpan(phoneCard, 1);
+                Grid.SetRow(phoneCard, 0);
+                phoneCard.Margin = new Thickness(0);
+            }
+        }
+
+        if (FindName("AboutLinksGrid") is System.Windows.Controls.Primitives.UniformGrid linksGrid)
+        {
+            linksGrid.Columns = compact ? 1 : 2;
+        }
+    }
+
     private void LoadSettings()
     {
         try
@@ -440,12 +653,16 @@ public partial class MainWindow : Window
         if (CmbBackend.SelectedItem is ComboBoxItem bi && bi.Tag is string backend) _settings.Backend = backend;
         if (CmbDownloadSource.SelectedItem is ComboBoxItem di && di.Tag is string dl) _settings.DownloadSource = dl;
         if (int.TryParse(TxtPort.Text.Trim(), out var port) && port is >= 1024 and <= 65535) _settings.Port = port;
+        else TxtPort.Text = _settings.Port.ToString();
         if (int.TryParse(TxtMaxTtsModels.Text.Trim(), out var maxTts) && maxTts is >= 0 and <= 16)
             _settings.MaxLoadedTtsModels = maxTts;
+        else TxtMaxTtsModels.Text = ServerManager.ResolveMaxLoadedTts(_settings).ToString();
         if (int.TryParse(TxtMaxAsrModels.Text.Trim(), out var maxAsr) && maxAsr is >= 0 and <= 16)
             _settings.MaxLoadedAsrModels = maxAsr;
+        else TxtMaxAsrModels.Text = ServerManager.ResolveMaxLoadedAsr(_settings).ToString();
         if (int.TryParse(TxtIdleUnloadMinutes.Text.Trim(), out var idleMinutes) && idleMinutes is >= 0 and <= 1440)
             _settings.IdleUnloadMinutes = idleMinutes;
+        else TxtIdleUnloadMinutes.Text = ServerManager.ResolveIdleUnloadMinutes(_settings).ToString();
         _settings.MinimizeToTrayOnClose = ChkMinimizeToTray.IsChecked == true;
         UpdateLanUrlBox();
         SaveSettings();
@@ -455,15 +672,18 @@ public partial class MainWindow : Window
     {
         // 局域网 IPv4 URL 始终显示；检测到可用局域网 IPv6 地址时额外显示带方括号的 IPv6 URL
         TxtLanUrl.Text = ServerManager.FormatHttpUrl(ServerManager.GetLanIpAddress(), _settings.Port);
+        TxtLanUrl.ToolTip = TxtLanUrl.Text;
         var ipv6 = ServerManager.GetLanIpv6Address();
         if (!string.IsNullOrWhiteSpace(ipv6))
         {
             TxtLanUrlIpv6.Text = ServerManager.FormatHttpUrl(ipv6, _settings.Port);
+            TxtLanUrlIpv6.ToolTip = TxtLanUrlIpv6.Text;
             LanIpv6Row.Visibility = Visibility.Visible;
         }
         else
         {
             TxtLanUrlIpv6.Text = string.Empty;
+            TxtLanUrlIpv6.ToolTip = null;
             LanIpv6Row.Visibility = Visibility.Collapsed;
         }
     }
@@ -871,8 +1091,22 @@ public partial class MainWindow : Window
         BtnStart.IsEnabled = !running;
         BtnStop.IsEnabled = running;
         StatusText.Text = running ? L10n.Get("status.running") : L10n.Get("status.stopped");
-        StatusText.Foreground = (System.Windows.Media.Brush)FindResource(running ? "AccentGreen" : "AccentRed");
-        StatusBadge.Background = new SolidColorBrush(running ? System.Windows.Media.Color.FromRgb(220, 252, 231) : System.Windows.Media.Color.FromRgb(254, 226, 226));
+        var foreground = (System.Windows.Media.Brush)FindResource(running ? "AccentGreen" : "AccentRed");
+        var background = (System.Windows.Media.Brush)FindResource(running ? "AccentGreenSoft" : "AccentRedSoft");
+        var border = (System.Windows.Media.Brush)FindResource(running ? "AccentGreenBorder" : "AccentRedBorder");
+        StatusText.Foreground = foreground;
+        SetStatusDotBrush(foreground);
+        StatusBadge.Background = background;
+        StatusBadge.BorderBrush = border;
+    }
+
+    private void SetStatusDotBrush(System.Windows.Media.Brush brush)
+    {
+        // 通过 FindName 获取状态指示圆点，避免依赖 IDE/增量构建中的 XAML 生成字段
+        if (FindName("StatusDot") is System.Windows.Shapes.Ellipse dot)
+        {
+            dot.Fill = brush;
+        }
     }
 
     private void AppendLog(string line)
@@ -948,8 +1182,11 @@ public partial class MainWindow : Window
 
         BtnStart.IsEnabled = false;
         StatusText.Text = L10n.Get("status.starting");
-        StatusText.Foreground = (System.Windows.Media.Brush)FindResource("AccentAmber");
-        StatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 243, 199));
+        var startingBrush = (System.Windows.Media.Brush)FindResource("AccentAmber");
+        StatusText.Foreground = startingBrush;
+        SetStatusDotBrush(startingBrush);
+        StatusBadge.Background = (System.Windows.Media.Brush)FindResource("AccentAmberSoft");
+        StatusBadge.BorderBrush = (System.Windows.Media.Brush)FindResource("AccentAmberBorder");
 
         var ok = await _server.StartAsync(serverRoot, ActiveModelsDir, ActiveVoiceDir, _settings);
         UpdateRunningUi(_server.IsRunning);
@@ -967,16 +1204,29 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 
-    private void CopyLanUrl_Click(object sender, RoutedEventArgs e)
+    private async void CopyLanUrl_Click(object sender, RoutedEventArgs e)
     {
         System.Windows.Clipboard.SetText(TxtLanUrl.Text);
         AppendLog($"[INFO] Copied URL: {TxtLanUrl.Text}");
+        await ShowCopiedFeedbackAsync(BtnCopyLanUrl);
     }
 
-    private void CopyLanUrlIpv6_Click(object sender, RoutedEventArgs e)
+    private async void CopyLanUrlIpv6_Click(object sender, RoutedEventArgs e)
     {
         System.Windows.Clipboard.SetText(TxtLanUrlIpv6.Text);
         AppendLog($"[INFO] Copied IPv6 URL: {TxtLanUrlIpv6.Text}");
+        await ShowCopiedFeedbackAsync(BtnCopyLanUrlIpv6);
+    }
+
+    private static async Task ShowCopiedFeedbackAsync(System.Windows.Controls.Button button)
+    {
+        var copiedText = L10n.Get("api.copied");
+        button.Content = copiedText;
+        await Task.Delay(1200);
+        if (Equals(button.Content, copiedText))
+        {
+            button.Content = L10n.Get("api.copy_url");
+        }
     }
 
     private void CopyModelId_Click(object sender, RoutedEventArgs e)

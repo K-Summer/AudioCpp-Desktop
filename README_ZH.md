@@ -1,3 +1,4 @@
+<!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
   <img src="Assets/app_icon.png" width="96" alt="AudioCpp Desktop Icon"/>
 </p>
@@ -11,6 +12,7 @@
 <p align="center">
   <a href="README.md">English</a> | <strong>简体中文</strong> | <a href="CHANGELOG.md">更新记录</a>
 </p>
+<!-- markdownlint-enable MD033 MD041 -->
 
 ---
 

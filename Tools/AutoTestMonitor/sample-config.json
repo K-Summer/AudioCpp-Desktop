@@ -1,0 +1,36 @@
+{
+  "target": {
+    "executable": "../../bin/Release/net8.0-windows/AudioCpp-Desktop.exe",
+    "arguments": "",
+    "workingDirectory": "../../bin/Release/net8.0-windows",
+    "environment": {},
+    "expectedExitCodes": [0],
+    "minRunSeconds": 2,
+    "testDurationSeconds": 5,
+    "maxRuntimeSeconds": 30,
+    "healthCheckUrl": "",
+    "readyTimeoutSeconds": 10,
+    "healthPollIntervalMs": 500,
+    "killProcessTree": true
+  },
+  "monitor": {
+    "pollIntervalMs": 200,
+    "heartbeatSeconds": 5,
+    "outputTailLines": 100
+  },
+  "retry": {
+    "maxAttempts": 3,
+    "delaySeconds": 2,
+    "retryOnExitFailure": true,
+    "retryOnStartFailure": true,
+    "retryOnTimeout": true
+  },
+  "report": {
+    "outputDirectory": "test-reports",
+    "generateAttemptFailureReport": true
+  },
+  "logging": {
+    "logDirectory": "test-logs",
+    "echoTargetOutput": false
+  }
+}

@@ -1,3 +1,4 @@
+<!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
   <img src="Assets/app_icon.png" width="96" alt="AudioCpp Desktop Icon"/>
 </p>
@@ -11,6 +12,7 @@
 <p align="center">
   <strong>English</strong> | <a href="README_ZH.md">简体中文</a> | <a href="CHANGELOG.md">Changelog</a>
 </p>
+<!-- markdownlint-enable MD033 MD041 -->
 
 ---
 
@@ -21,6 +23,7 @@
   - **Single-instance mode**: only one AudioCpp Desktop instance may run at a time; launching again shows a clear notice and activates/restores the existing window (including restoring from the tray) instead of starting a duplicate process.
 - **Standard OpenAI-Compatible API**
   - Exposes `/v1/audio/speech`, `/v1/audio/voices`, and `/v1/audio/transcriptions` with one-click LAN IPv4/IPv6 URL and Model ID copy (IPv6 clients connect through the desktop app's dual-stack forwarder) — works out of the box with **Open WebUI**, **SillyTavern**, **Legado**, **CloneTTS**, and any OpenAI TTS client.
+  - Live logs include HTTP request/response tracing for desktop-originated TTS test, ASR transcription and model-unload calls (`[HTTP->]` / `[HTTP<-]` with parameters, status, body/size and elapsed time); the audio.cpp server runs with `--log` (filtering repetitive `runtime.model.contract_spec` TRACE lines) so server-side request summaries and errors are surfaced as well.
 - **Visual Dual-Source GGUF Model Manager**
   - The download list follows the selected download source and never switches sources automatically:
     - **ModelScope China Mirror**: shows models actually readable from the mirror (`ziansoft/audiocpp-tts-gguf`'s 8 built-in models + 154 upstream packages mirrored by `HereIsMark/audio.cpp-gguf`, 162 models available).
@@ -30,8 +33,8 @@
   - The TTS tab adds a **Reference Type** column and filter based on upstream capabilities: **Cross-lingual clone, Reference-audio clone, Built-in voices, Voice design, No reference voice** (multi-capability models are combined with ` / `, e.g. "Cross-lingual clone / Built-in voices").
   - Added entries keep the same format as the built-in list: the Size column shows real model size in MB / GB and descriptions are localized to Chinese in the Chinese UI; includes a **Languages** column (Chinese / English / bilingual / multilingual / auto, with full language list on hover) and language category filter (all languages, Chinese supported, English supported, multilingual 3+, other languages only, auto detect), plus name/family search and a "Default packages only" filter. The online catalog refreshes in the background and is cached for 24 hours, falling back to the embedded snapshot offline.
   - Multi-file packages (GGUF plus embeddings/tokenizer/sidecar files) install in the upstream layout, honoring custom HuggingFace repos per model; packages unavailable on ModelScope are not silently switched to HuggingFace.
-  - **Automatic model adaptation**: any audio.cpp-supported GGUF placed in the models folder (flat file or one subdirectory per package) is discovered from its embedded `audiocpp.model_spec.*` metadata — family, task, run mode and accepted request options — so new upstream models work without a client update.
-  - Resumable HTTP downloads from **HuggingFace** (`audio-cpp/audio.cpp-gguf`) or **ModelScope China Mirror** (`ziansoft/audiocpp-tts-gguf`) with automatic `GGUF` magic header validation.
+  - **Automatic model adaptation**: any supported TTS / voice-cloning / voice-design / ASR audio.cpp GGUF placed in the models folder (flat file or one subdirectory per package) is discovered from its embedded `audiocpp.model_spec.*` metadata — family, task, run mode and accepted request options — so new upstream models work without a client update.
+  - Resumable HTTP downloads from **ModelScope** (`ziansoft/audiocpp-tts-gguf` built-in models and the `HereIsMark/audio.cpp-gguf` mirror), **HuggingFace official** (`audio-cpp/audio.cpp-gguf`) and the **hf-mirror.com China accelerator**, with automatic `GGUF` magic header validation.
   - Supports customizable workspace, model, and reference-audio folders across drives (editable path fields plus auto-scan) without duplicating large files; the workspace can be any directory and does not need audio.cpp.
 - **Voice Library & Built-in ASR Auto-Transcribe**
   - Manage `.wav` reference voices and edit `prompt_text` in a table, preview audio, auto-convert `.mp3`/`.m4a`/`.flac` to 24 kHz mono `.wav` via `ffmpeg`, and auto-transcribe reference transcripts using local `Fun-ASR-Nano` or `Qwen3-ASR`.
@@ -55,9 +58,9 @@ When the release does not bundle `audio.cpp`, users can either pick any workspac
 
 Model and reference-audio folders are two independent, editable path items configured in the UI (or via environment variables) and are fully decoupled from the server runtime folder:
 
-- `AUDIOCPP_MODELS_DIR`: folder for GGUF models (highest priority); otherwise the saved UI folder, otherwise auto-scan of the workspace, app folder, current folder, server folder and their parents, falling back to `<workspace>/models/`.
-- `AUDIOCPP_VOICE_DIR` (alias `AUDIOCPP_REFERENCE_DIR`): folder for reference `.wav` files and `prompt_text` (highest priority); otherwise the saved UI folder, otherwise auto-scan for common voice folders, falling back to `<workspace>/voice-library/`.
-- The top-bar Workspace Folder can be any directory and does not need to contain `audio.cpp` or `audiocpp_server.exe`; model and reference-audio management stay usable even without a backend, and only starting the server requires a resolvable `audiocpp_server.exe` (env, workspace or app folder).
+- `AUDIOCPP_MODELS_DIR` (alias `AUDIOCPP_MODEL_DIR`): folder for GGUF models (highest priority); otherwise the saved UI folder, otherwise auto-scan of the workspace, app folder, current folder, server folder and their parents, falling back to `<workspace>/models/`.
+- `AUDIOCPP_VOICE_DIR` (aliases `AUDIOCPP_REFERENCE_DIR` / `AUDIOCPP_VOICES_DIR`): folder for reference `.wav` files and `prompt_text` (highest priority); otherwise the saved UI folder, otherwise auto-scan for voice folders, falling back to `<workspace>/voice-library/`.
+- The top-bar Workspace Folder can be any directory and does not need to contain `audio.cpp` or `audiocpp_server.exe`; model and reference-audio management stay usable even without a backend, and only starting the server requires a resolvable `audiocpp_server.exe` (environment variable, workspace, app folder, current folder, or system `PATH`).
 - Both Models and Voice Library pages provide an **Auto Scan** button and recursively discover model packages and nested reference audio files.
 - The generated `server.json` is written to `%LOCALAPPDATA%\AudioCppDesktop\` instead of the audio.cpp runtime folder, so `AUDIOCPP_ROOT` may point to a read-only or shared installation.
 

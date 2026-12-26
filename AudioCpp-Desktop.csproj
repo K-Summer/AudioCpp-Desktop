@@ -16,6 +16,8 @@
     <Product>AudioCpp Desktop</Product>
     <Description>Open-source Windows native WPF desktop console for audio.cpp local TTS server</Description>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- 独立工具目录不参与桌面端主项目的编译 -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Tools/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
