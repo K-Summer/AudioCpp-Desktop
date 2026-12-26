@@ -13,10 +13,13 @@ public static class VoiceLibraryManager
 
         var promptMap = LoadPromptMap(Path.Combine(voiceDir, "prompt_text"));
         var items = new List<VoiceItem>();
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var wav in Directory.GetFiles(voiceDir, "*.wav", SearchOption.TopDirectoryOnly).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+        foreach (var wav in EnumerateWavFiles(voiceDir).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
             var name = Path.GetFileNameWithoutExtension(wav);
+            // 嵌套子目录可能包含同名参考音频，名称用于 API voice 与 prompt_text 键，需保持唯一
+            if (!usedNames.Add(name)) continue;
             var info = new FileInfo(wav);
             promptMap.TryGetValue(name, out var prompt);
             items.Add(new VoiceItem
@@ -31,6 +34,35 @@ public static class VoiceLibraryManager
         }
 
         return items;
+    }
+
+    private static IEnumerable<string> EnumerateWavFiles(string root)
+    {
+        var results = new List<string>();
+        CollectWavFiles(root, results, 0);
+        return results;
+    }
+
+    private static void CollectWavFiles(string dir, List<string> results, int depth)
+    {
+        if (depth > 2) return;
+        try
+        {
+            results.AddRange(Directory.GetFiles(dir, "*.wav", SearchOption.TopDirectoryOnly));
+            if (depth == 2) return;
+            foreach (var subDir in Directory.GetDirectories(dir))
+            {
+                var name = Path.GetFileName(subDir);
+                if (string.IsNullOrEmpty(name) || name.StartsWith('.')) continue;
+                var attributes = File.GetAttributes(subDir);
+                if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
+                CollectWavFiles(subDir, results, depth + 1);
+            }
+        }
+        catch
+        {
+            // 子目录不可读时跳过
+        }
     }
 
     public static Dictionary<string, string> LoadPromptMap(string promptFilePath)
@@ -70,7 +102,7 @@ public static class VoiceLibraryManager
         File.WriteAllText(promptFilePath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
-    public static async Task<string> ImportAudioAsync(string portableRoot, string voiceDir, string sourceAudioPath)
+    public static async Task<string> ImportAudioAsync(string? portableRoot, string voiceDir, string sourceAudioPath)
     {
         Directory.CreateDirectory(voiceDir);
 
@@ -109,10 +141,23 @@ public static class VoiceLibraryManager
         return targetWav;
     }
 
-    private static string? FindFfmpeg(string portableRoot)
+    private static string? FindFfmpeg(string? portableRoot)
     {
-        var local = Path.Combine(portableRoot, "bin", "ffmpeg.exe");
-        if (File.Exists(local)) return local;
+        // 优先查找程序自身目录与运行目录内的 ffmpeg，不依赖后端环境变量指定的安装目录
+        var candidates = new List<string>();
+        var appBase = AppContext.BaseDirectory;
+        candidates.Add(Path.Combine(appBase, "ffmpeg.exe"));
+        candidates.Add(Path.Combine(appBase, "bin", "ffmpeg.exe"));
+        if (!string.IsNullOrWhiteSpace(portableRoot))
+        {
+            candidates.Add(Path.Combine(portableRoot, "ffmpeg.exe"));
+            candidates.Add(Path.Combine(portableRoot, "bin", "ffmpeg.exe"));
+        }
+
+        foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (File.Exists(candidate)) return candidate;
+        }
 
         var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))

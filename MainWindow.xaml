@@ -144,6 +144,17 @@
                                     <Button x:Name="BtnCopyLanUrl" Grid.Column="2" Content="复制地址" Style="{StaticResource SecondaryButton}" Padding="10,4" Margin="8,0,0,0" Click="CopyLanUrl_Click"/>
                                 </Grid>
 
+                                <Grid x:Name="LanIpv6Row" Margin="0,0,0,8" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="95"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="LblLanUrlIpv6" Grid.Column="0" Text="IPv6 地址：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
+                                    <TextBox x:Name="TxtLanUrlIpv6" Grid.Column="1" IsReadOnly="True" Height="28" VerticalContentAlignment="Center" Padding="8,0" Background="#F8FAFC" FontFamily="Consolas"/>
+                                    <Button x:Name="BtnCopyLanUrlIpv6" Grid.Column="2" Content="复制地址" Style="{StaticResource SecondaryButton}" Padding="10,4" Margin="8,0,0,0" Click="CopyLanUrlIpv6_Click"/>
+                                </Grid>
+
                                 <TextBlock x:Name="LblModelChipsHint" Text="已识别模型 ID（点击任意标签可直接复制填入手机端「模型」栏）：" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,2,0,6"/>
                                 <ItemsControl x:Name="InstalledModelChips">
                                     <ItemsControl.ItemsPanel>
@@ -219,14 +230,18 @@
                         <DockPanel Grid.Row="0" Margin="0,0,0,10">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock x:Name="LblDlSource" Text="下载源：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0"/>
-                                <ComboBox x:Name="CmbDownloadSource" Width="290" Height="30" VerticalContentAlignment="Center" SelectionChanged="SettingsInput_Changed">
+                                <ComboBox x:Name="CmbDownloadSource" Width="240" Height="30" VerticalContentAlignment="Center" SelectionChanged="SettingsInput_Changed">
                                     <ComboBoxItem x:Name="CbiMs" Content="魔搭 ModelScope 国内镜像（推荐）" Tag="modelscope"/>
                                     <ComboBoxItem x:Name="CbiMirror" Content="HuggingFace 国内加速镜像 (hf-mirror.com，完整目录)" Tag="hfmirror"/>
                                     <ComboBoxItem x:Name="CbiHf" Content="HuggingFace 官方源（海外直连）" Tag="huggingface"/>
                                 </ComboBox>
-                                <TextBlock x:Name="ModelsDirText" Margin="12,0,0,0" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="250"/>
+                                <TextBlock x:Name="LblModelsDir" Text="模型目录：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="12,0,5,0"/>
+                                <TextBox x:Name="TxtModelsDir" Width="230" Height="28" VerticalContentAlignment="Center" Padding="6,0"
+                                         ToolTip="模型目录（可手动输入或点击「自动扫描」）"
+                                         LostFocus="ModelsDirInput_LostFocus" KeyDown="PathInput_KeyDown"/>
                             </StackPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button x:Name="BtnScanModelsDir" Content="自动扫描" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="ScanModelsDir_Click"/>
                                 <Button x:Name="BtnBrowseModelsDir" Content="更换模型目录..." Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="BrowseModelsDir_Click"/>
                                 <Button x:Name="BtnOpenModelsDir" Content="打开目录" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="OpenModelsDir_Click"/>
                                 <Button x:Name="BtnRefreshModels" Content="刷新" Style="{StaticResource SecondaryButton}" Click="RefreshAll_Click"/>
@@ -420,6 +435,7 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
@@ -430,15 +446,27 @@
                                 <TextBlock x:Name="LblAsrModel" Text="ASR:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="4,0,4,0"/>
                                 <ComboBox x:Name="CmbAsrModel" Width="125" Height="28" VerticalContentAlignment="Center" Margin="0,0,6,0"/>
                                 <Button x:Name="BtnTranscribeEmpty" Content="✨ 识别空白文本" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="TranscribeEmpty_Click"/>
-                                <Button x:Name="BtnBrowseVoiceDir" Content="更换音色目录..." Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="BrowseVoiceDir_Click"/>
-                                <Button x:Name="BtnOpenVoiceDir" Content="打开目录" Style="{StaticResource SecondaryButton}" Click="OpenVoiceDir_Click"/>
                             </StackPanel>
                             <Button x:Name="BtnRefreshVoices" DockPanel.Dock="Right" HorizontalAlignment="Right" Content="刷新音色" Style="{StaticResource SecondaryButton}" Click="RefreshAll_Click"/>
                         </DockPanel>
 
-                        <TextBlock x:Name="VoiceDirHintText" Grid.Row="1" Margin="0,0,0,10" FontSize="12" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Text=""/>
+                        <DockPanel Grid.Row="1" Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblVoiceDir" Text="参考音频目录：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,5,0"/>
+                                <TextBox x:Name="TxtVoiceDir" Width="340" Height="28" VerticalContentAlignment="Center" Padding="6,0"
+                                         ToolTip="参考音频目录（可手动输入或点击「自动扫描」）"
+                                         LostFocus="VoiceDirInput_LostFocus" KeyDown="PathInput_KeyDown"/>
+                            </StackPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button x:Name="BtnScanVoiceDir" Content="自动扫描" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="ScanVoiceDir_Click"/>
+                                <Button x:Name="BtnBrowseVoiceDir" Content="更换目录..." Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="BrowseVoiceDir_Click"/>
+                                <Button x:Name="BtnOpenVoiceDir" Content="打开" Style="{StaticResource SecondaryButton}" Click="OpenVoiceDir_Click"/>
+                            </StackPanel>
+                        </DockPanel>
 
-                        <DataGrid x:Name="VoicesGrid" Grid.Row="2" AutoGenerateColumns="False" CanUserAddRows="False"
+                        <TextBlock x:Name="VoiceDirHintText" Grid.Row="2" Margin="0,0,0,10" FontSize="12" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Text=""/>
+
+                        <DataGrid x:Name="VoicesGrid" Grid.Row="3" AutoGenerateColumns="False" CanUserAddRows="False"
                                   HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                                   RowHeight="40" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}">
                             <DataGrid.Columns>

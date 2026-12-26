@@ -51,8 +51,13 @@ public partial class MainWindow : Window
     private readonly ListCollectionView? _recommendedCatalogView;
     private readonly ListCollectionView? _ttsCatalogView;
     private readonly ListCollectionView? _asrCatalogView;
-    // 记录本次启动实际采用的环境变量运行目录，用于在日志中提示来源
-    private string? _environmentRoot;
+    // 当前生效的模型/参考音频目录与路径输入框显示值（用于区分自动解析结果与用户手工编辑）
+    private string _activeModelsDir = string.Empty;
+    private string _activeVoiceDir = string.Empty;
+    private string _displayedModelsDir = string.Empty;
+    private string _displayedVoiceDir = string.Empty;
+    private bool _updatingPathInputs;
+    private string _loggedScanSignature = string.Empty;
 
     public MainWindow()
     {
@@ -89,9 +94,20 @@ public partial class MainWindow : Window
 
         RefreshWorkspaceState();
         AppendLog(L10n.Get("msg.ready"));
-        if (!string.IsNullOrWhiteSpace(_environmentRoot))
+        var envServerRoot = ServerManager.DetectEnvironmentPortableRoot();
+        if (!string.IsNullOrWhiteSpace(envServerRoot))
         {
-            AppendLog(L10n.Format("msg.runtime_from_env", _environmentRoot));
+            AppendLog(L10n.Format("msg.runtime_from_env", envServerRoot));
+        }
+        var envModelsDir = ServerManager.DetectEnvironmentModelsDir();
+        if (!string.IsNullOrWhiteSpace(envModelsDir))
+        {
+            AppendLog(L10n.Format("msg.models_dir_from_env", envModelsDir));
+        }
+        var envVoiceDir = ServerManager.DetectEnvironmentVoiceDir();
+        if (!string.IsNullOrWhiteSpace(envVoiceDir))
+        {
+            AppendLog(L10n.Format("msg.voice_dir_from_env", envVoiceDir));
         }
         Loaded += async (_, _) => await RefreshCatalogAsync(force: false);
     }
@@ -186,6 +202,8 @@ public partial class MainWindow : Window
         LblPhoneConnect.Text = L10n.Get("api.title");
         LblLanUrl.Text = L10n.Get("api.lan_url");
         BtnCopyLanUrl.Content = L10n.Get("api.copy_url");
+        LblLanUrlIpv6.Text = L10n.Get("api.lan_url_ipv6");
+        BtnCopyLanUrlIpv6.Content = L10n.Get("api.copy_url");
         LblModelChipsHint.Text = L10n.Get("api.chips_hint");
         NoModelsHint.Text = L10n.Get("api.no_models_hint");
 
@@ -224,6 +242,8 @@ public partial class MainWindow : Window
         CbiRefDesign.Content = L10n.Get("models.ref_design");
         CbiRefNone.Content = L10n.Get("models.ref_none");
         UpdateCatalogStatusText();
+        LblModelsDir.Text = L10n.Get("models.dir_path_label");
+        BtnScanModelsDir.Content = L10n.Get("models.scan_dir");
         BtnBrowseModelsDir.Content = L10n.Get("models.change_dir");
         BtnOpenModelsDir.Content = L10n.Get("models.open_dir");
         BtnRefreshModels.Content = L10n.Get("header.refresh");
@@ -262,6 +282,8 @@ public partial class MainWindow : Window
         BtnSavePrompts.Content = L10n.Get("voices.save");
         LblAsrModel.Text = L10n.Get("voices.asr_label");
         BtnTranscribeEmpty.Content = L10n.Get("voices.transcribe_empty");
+        LblVoiceDir.Text = L10n.Get("voices.dir_path_label");
+        BtnScanVoiceDir.Content = L10n.Get("voices.scan_dir");
         BtnBrowseVoiceDir.Content = L10n.Get("voices.change_dir");
         BtnOpenVoiceDir.Content = L10n.Get("voices.open_dir");
         BtnRefreshVoices.Content = L10n.Get("header.refresh");
@@ -370,17 +392,11 @@ public partial class MainWindow : Window
             _settings.Language = L10n.CurrentLang;
         }
 
-        // 环境变量优先级最高；未设置或无效时再回退到已保存目录与自动探测
-        var envRoot = ServerManager.DetectEnvironmentPortableRoot();
-        _environmentRoot = envRoot;
-        if (envRoot is not null)
+        // 工作目录为普通目录，任意位置均可；不要求包含 audio.cpp / server，也不被后端环境变量覆盖
+        var workspace = ServerManager.ResolveWorkspaceDir(_settings.PortableRootDir);
+        if (string.IsNullOrWhiteSpace(_settings.PortableRootDir) || !Directory.Exists(_settings.PortableRootDir))
         {
-            _settings.PortableRootDir = envRoot;
-        }
-        else
-        {
-            var detected = ServerManager.DetectPortableRoot(_settings.PortableRootDir);
-            if (detected is not null) _settings.PortableRootDir = detected;
+            _settings.PortableRootDir = workspace;
         }
     }
 
@@ -437,40 +453,81 @@ public partial class MainWindow : Window
 
     private void UpdateLanUrlBox()
     {
-        TxtLanUrl.Text = $"http://{ServerManager.GetLanIpAddress()}:{_settings.Port}";
+        // 局域网 IPv4 URL 始终显示；检测到可用局域网 IPv6 地址时额外显示带方括号的 IPv6 URL
+        TxtLanUrl.Text = ServerManager.FormatHttpUrl(ServerManager.GetLanIpAddress(), _settings.Port);
+        var ipv6 = ServerManager.GetLanIpv6Address();
+        if (!string.IsNullOrWhiteSpace(ipv6))
+        {
+            TxtLanUrlIpv6.Text = ServerManager.FormatHttpUrl(ipv6, _settings.Port);
+            LanIpv6Row.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            TxtLanUrlIpv6.Text = string.Empty;
+            LanIpv6Row.Visibility = Visibility.Collapsed;
+        }
     }
 
-    private string ActiveModelsDir => ServerManager.ResolveModelsDir(_settings.PortableRootDir, _settings.ModelsDir);
-    private string ActiveVoiceDir => ServerManager.ResolveVoiceDir(_settings.PortableRootDir, _settings.VoiceDir);
+    // 工作目录为可自由选择的普通目录；服务程序目录、模型目录与参考音频目录均独立解析
+    private string ActiveWorkspaceDir => ServerManager.ResolveWorkspaceDir(_settings.PortableRootDir);
+    private string? ActiveServerRoot => ServerManager.ResolveServerRoot(ActiveWorkspaceDir);
+    private string ActiveModelsDir => string.IsNullOrWhiteSpace(_activeModelsDir)
+        ? ServerManager.ResolveModelsDir(ActiveWorkspaceDir, _settings.ModelsDir, null, ActiveServerRoot)
+        : _activeModelsDir;
+    private string ActiveVoiceDir => string.IsNullOrWhiteSpace(_activeVoiceDir)
+        ? ServerManager.ResolveVoiceDir(ActiveWorkspaceDir, _settings.VoiceDir, null, ActiveServerRoot)
+        : _activeVoiceDir;
+
+    private void UpdatePathInputs(string modelsDir, string voiceDir)
+    {
+        _displayedModelsDir = modelsDir;
+        _displayedVoiceDir = voiceDir;
+        _updatingPathInputs = true;
+        try
+        {
+            TxtModelsDir.Text = modelsDir;
+            TxtModelsDir.ToolTip = L10n.Format("msg.path_input_tooltip", ServerManager.EnvModelsDir, modelsDir);
+            TxtVoiceDir.Text = voiceDir;
+            TxtVoiceDir.ToolTip = L10n.Format("msg.path_input_tooltip", ServerManager.EnvVoiceDir, voiceDir);
+        }
+        finally
+        {
+            _updatingPathInputs = false;
+        }
+    }
 
     private void RefreshWorkspaceState()
     {
-        var rootValid = ServerManager.IsValidPortableRoot(_settings.PortableRootDir);
-        RootPathText.Text = rootValid ? _settings.PortableRootDir : L10n.Get("msg.root_not_found");
-        RootPathText.Foreground = rootValid
-            ? (System.Windows.Media.Brush)FindResource("TextPrimary")
-            : (System.Windows.Media.Brush)FindResource("AccentRed");
+        var workspaceDir = ActiveWorkspaceDir;
+        var serverRoot = ActiveServerRoot;
+        var serverExe = ServerManager.ResolveServerExePath(serverRoot);
+
+        // 运行/工作目录不再校验是否包含 audio.cpp / server，始终显示当前工作目录
+        RootPathText.Text = workspaceDir;
+        RootPathText.ToolTip = serverExe is null
+            ? L10n.Get("msg.server_not_found_tooltip")
+            : L10n.Format("header.server_tooltip", serverExe);
+        RootPathText.Foreground = (System.Windows.Media.Brush)FindResource("TextPrimary");
 
         _installedModels.Clear();
         _voices.Clear();
 
-        if (!rootValid)
+        if (serverRoot is not null)
         {
-            // 便携根目录无效时重置版本探测状态，界面回退到内置已验证版本号
+            UpdateBackendVersionInfo(serverRoot);
+        }
+        else
+        {
+            // 未检测到后端服务程序不影响模型与参考音色目录管理
             _detectedBackendVersion = null;
             AboutEngineBadge.Text = $"audio.cpp v{ModelCatalog.AuditedEngineVersion}";
-            NoModelsHint.Visibility = Visibility.Visible;
-            ModelsDirText.Text = string.Empty;
-            VoiceDirHintText.Text = L10n.Get("msg.select_root_first");
-            return;
         }
 
-        UpdateBackendVersionInfo();
-
-        var modelsDir = ActiveModelsDir;
-        var voiceDir = ActiveVoiceDir;
-        ModelsDirText.Text = L10n.Format("models.dir_label", modelsDir);
-        ModelsDirText.ToolTip = modelsDir;
+        _activeModelsDir = ServerManager.ResolveModelsDir(workspaceDir, _settings.ModelsDir, null, serverRoot);
+        _activeVoiceDir = ServerManager.ResolveVoiceDir(workspaceDir, _settings.VoiceDir, null, serverRoot);
+        var modelsDir = _activeModelsDir;
+        var voiceDir = _activeVoiceDir;
+        UpdatePathInputs(modelsDir, voiceDir);
         VoiceDirHintText.Text = L10n.Format("voices.dir_hint", voiceDir);
 
         var installed = ModelCatalog.ScanInstalledModels(modelsDir);
@@ -536,6 +593,13 @@ public partial class MainWindow : Window
             CmbTestVoice.SelectedItem = prevVoice;
         else if (_voices.Count > 0)
             CmbTestVoice.SelectedIndex = 0;
+
+        var scanSignature = $"{modelsDir}|{installed.Count}|{voiceDir}|{_voices.Count}";
+        if (!string.Equals(scanSignature, _loggedScanSignature, StringComparison.Ordinal))
+        {
+            _loggedScanSignature = scanSignature;
+            AppendLog(L10n.Format("msg.scan_summary", modelsDir, installed.Count, voiceDir, _voices.Count));
+        }
 
         UpdateLanUrlBox();
     }
@@ -785,10 +849,10 @@ public partial class MainWindow : Window
         return task is "tts" or "clon" or "vdes";
     }
 
-    private void UpdateBackendVersionInfo()
+    private void UpdateBackendVersionInfo(string serverRoot)
     {
         // 探测后端实际版本并刷新关于页徽标；版本低于已验证版本时输出一次性警告日志
-        var detected = ServerManager.DetectBackendVersion(_settings.PortableRootDir);
+        var detected = ServerManager.DetectBackendVersion(serverRoot);
         var changed = !string.Equals(detected, _detectedBackendVersion, StringComparison.OrdinalIgnoreCase);
         _detectedBackendVersion = detected;
         AboutEngineBadge.Text = $"audio.cpp v{detected ?? ModelCatalog.AuditedEngineVersion}";
@@ -837,21 +901,25 @@ public partial class MainWindow : Window
             Description = L10n.Get("msg.browse_root"),
             UseDescriptionForTitle = true
         };
-        if (Directory.Exists(_settings.PortableRootDir)) dlg.SelectedPath = _settings.PortableRootDir;
+        if (Directory.Exists(ActiveWorkspaceDir)) dlg.SelectedPath = ActiveWorkspaceDir;
         if (dlg.ShowDialog() == Forms.DialogResult.OK)
         {
-            // 选择 bin 目录或 exe 文件所在目录时统一归一化为 audio.cpp 运行根目录
-            var normalized = ServerManager.NormalizePortableRoot(dlg.SelectedPath);
+            // 工作目录可以是任意目录，不再要求其中包含 audio.cpp / audiocpp_server.exe
+            var normalized = ServerManager.NormalizeDirectoryPath(dlg.SelectedPath);
             if (normalized is null)
             {
-                System.Windows.MessageBox.Show(L10n.Get("msg.invalid_root"), L10n.Get("msg.invalid_dir_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                System.Windows.MessageBox.Show(L10n.Get("msg.invalid_workspace"), L10n.Get("msg.invalid_dir_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             _settings.PortableRootDir = normalized;
-            _environmentRoot = null;
             SaveSettings();
             RefreshWorkspaceState();
-            AppendLog($"[INFO] Runtime dir: {_settings.PortableRootDir}");
+            AppendLog($"[INFO] Workspace dir: {ActiveWorkspaceDir}");
+            var serverExe = ServerManager.ResolveServerExePath(ActiveServerRoot);
+            if (serverExe is not null)
+            {
+                AppendLog($"[INFO] Server exe: {serverExe}");
+            }
         }
     }
 
@@ -871,9 +939,10 @@ public partial class MainWindow : Window
     private async void StartServer_Click(object sender, RoutedEventArgs e)
     {
         ReadSettingsFromUi();
-        if (!ServerManager.IsValidPortableRoot(_settings.PortableRootDir))
+        var serverRoot = ActiveServerRoot;
+        if (serverRoot is null)
         {
-            System.Windows.MessageBox.Show(L10n.Get("msg.select_root_first"), L10n.Get("msg.notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            System.Windows.MessageBox.Show(L10n.Get("msg.server_not_found_body"), L10n.Get("msg.notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -882,7 +951,7 @@ public partial class MainWindow : Window
         StatusText.Foreground = (System.Windows.Media.Brush)FindResource("AccentAmber");
         StatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 243, 199));
 
-        var ok = await _server.StartAsync(_settings.PortableRootDir, ActiveModelsDir, ActiveVoiceDir, _settings);
+        var ok = await _server.StartAsync(serverRoot, ActiveModelsDir, ActiveVoiceDir, _settings);
         UpdateRunningUi(_server.IsRunning);
         if (!ok && !_server.IsRunning)
         {
@@ -894,7 +963,7 @@ public partial class MainWindow : Window
 
     private void OpenWebUi_Click(object sender, RoutedEventArgs e)
     {
-        var url = $"http://127.0.0.1:{_settings.Port}";
+        var url = ServerManager.FormatHttpUrl("127.0.0.1", _settings.Port);
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 
@@ -902,6 +971,12 @@ public partial class MainWindow : Window
     {
         System.Windows.Clipboard.SetText(TxtLanUrl.Text);
         AppendLog($"[INFO] Copied URL: {TxtLanUrl.Text}");
+    }
+
+    private void CopyLanUrlIpv6_Click(object sender, RoutedEventArgs e)
+    {
+        System.Windows.Clipboard.SetText(TxtLanUrlIpv6.Text);
+        AppendLog($"[INFO] Copied IPv6 URL: {TxtLanUrlIpv6.Text}");
     }
 
     private void CopyModelId_Click(object sender, RoutedEventArgs e)
@@ -936,7 +1011,9 @@ public partial class MainWindow : Window
         try
         {
             AppendLog($"[TEST] model={modelId}, voice={voice}");
-            var wavBytes = await _server.SynthesizeTestWavAsync(_settings.Port, modelId, voice, text);
+            // 后端仅监听内部端口，桌面端调用时直接使用该端口（外部客户端访问公共双栈端口）
+            var serverPort = _server.ActiveInternalPort > 0 ? _server.ActiveInternalPort : _settings.Port;
+            var wavBytes = await _server.SynthesizeTestWavAsync(serverPort, modelId, voice, text);
             AppendLog($"[TEST] OK ({wavBytes.Length / 1024.0:F1} KB)");
             using var ms = new MemoryStream(wavBytes);
             using var player = new SoundPlayer(ms);
@@ -957,12 +1034,6 @@ public partial class MainWindow : Window
     private async void ModelAction_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not System.Windows.Controls.Button { Tag: ModelEntry entry }) return;
-
-        if (!ServerManager.IsValidPortableRoot(_settings.PortableRootDir))
-        {
-            System.Windows.MessageBox.Show(L10n.Get("msg.select_root_first"), L10n.Get("msg.notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
 
         if (entry.IsDownloading)
         {
@@ -1058,10 +1129,11 @@ public partial class MainWindow : Window
         if (Directory.Exists(ActiveModelsDir)) dlg.SelectedPath = ActiveModelsDir;
         if (dlg.ShowDialog() == Forms.DialogResult.OK)
         {
-            _settings.ModelsDir = dlg.SelectedPath;
+            _settings.ModelsDir = ServerManager.NormalizeDirectoryPath(dlg.SelectedPath) ?? dlg.SelectedPath;
             SaveSettings();
             RefreshWorkspaceState();
             AppendLog($"[INFO] Models dir: {ActiveModelsDir}");
+            LogEnvOverride(ServerManager.EnvModelsDir, ServerManager.DetectEnvironmentModelsDir());
         }
     }
 
@@ -1075,16 +1147,128 @@ public partial class MainWindow : Window
         if (Directory.Exists(ActiveVoiceDir)) dlg.SelectedPath = ActiveVoiceDir;
         if (dlg.ShowDialog() == Forms.DialogResult.OK)
         {
-            _settings.VoiceDir = dlg.SelectedPath;
+            _settings.VoiceDir = ServerManager.NormalizeDirectoryPath(dlg.SelectedPath) ?? dlg.SelectedPath;
             SaveSettings();
             RefreshWorkspaceState();
             AppendLog($"[INFO] Voice dir: {ActiveVoiceDir}");
+            LogEnvOverride(ServerManager.EnvVoiceDir, ServerManager.DetectEnvironmentVoiceDir());
         }
+    }
+
+    private void LogEnvOverride(string envName, string? envValue)
+    {
+        if (!string.IsNullOrWhiteSpace(envValue))
+        {
+            AppendLog(L10n.Format("msg.dir_env_override", envName, envValue));
+        }
+    }
+
+    private void ModelsDirInput_LostFocus(object sender, RoutedEventArgs e) => CommitModelsDirInput();
+
+    private void VoiceDirInput_LostFocus(object sender, RoutedEventArgs e) => CommitVoiceDirInput();
+
+    private void PathInput_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter) return;
+        if (ReferenceEquals(sender, TxtModelsDir)) CommitModelsDirInput();
+        else if (ReferenceEquals(sender, TxtVoiceDir)) CommitVoiceDirInput();
+        e.Handled = true;
+    }
+
+    private void CommitModelsDirInput()
+    {
+        if (_updatingPathInputs || _initializing) return;
+        var raw = TxtModelsDir.Text.Trim();
+        var normalized = string.IsNullOrWhiteSpace(raw) ? string.Empty : ServerManager.NormalizeDirectoryPath(raw);
+        if (!string.IsNullOrWhiteSpace(raw) && normalized is null)
+        {
+            AppendLog($"[ERROR] Invalid models dir: {raw}");
+            RefreshWorkspaceState();
+            return;
+        }
+        var value = normalized ?? string.Empty;
+        if (string.Equals(value, _displayedModelsDir, StringComparison.OrdinalIgnoreCase)) return;
+
+        _settings.ModelsDir = value;
+        SaveSettings();
+        RefreshWorkspaceState();
+        AppendLog($"[INFO] Models dir configured: {(string.IsNullOrEmpty(value) ? "<auto>" : value)} -> {ActiveModelsDir}");
+        LogEnvOverride(ServerManager.EnvModelsDir, ServerManager.DetectEnvironmentModelsDir());
+    }
+
+    private void CommitVoiceDirInput()
+    {
+        if (_updatingPathInputs || _initializing) return;
+        var raw = TxtVoiceDir.Text.Trim();
+        var normalized = string.IsNullOrWhiteSpace(raw) ? string.Empty : ServerManager.NormalizeDirectoryPath(raw);
+        if (!string.IsNullOrWhiteSpace(raw) && normalized is null)
+        {
+            AppendLog($"[ERROR] Invalid voice dir: {raw}");
+            RefreshWorkspaceState();
+            return;
+        }
+        var value = normalized ?? string.Empty;
+        if (string.Equals(value, _displayedVoiceDir, StringComparison.OrdinalIgnoreCase)) return;
+
+        _settings.VoiceDir = value;
+        SaveSettings();
+        RefreshWorkspaceState();
+        AppendLog($"[INFO] Voice dir configured: {(string.IsNullOrEmpty(value) ? "<auto>" : value)} -> {ActiveVoiceDir}");
+        LogEnvOverride(ServerManager.EnvVoiceDir, ServerManager.DetectEnvironmentVoiceDir());
+    }
+
+    private void ScanModelsDir_Click(object sender, RoutedEventArgs e)
+    {
+        var roots = ServerManager.GetDataScanRoots(ActiveWorkspaceDir, ActiveServerRoot);
+        var discovered = ServerManager.DiscoverModelsDir(roots);
+        var envDir = ServerManager.DetectEnvironmentModelsDir();
+        if (discovered is null)
+        {
+            AppendLog(L10n.Format("msg.scan_models_none", string.Join("; ", roots)));
+        }
+        else
+        {
+            AppendLog(L10n.Format("msg.scan_models_found", discovered.Path, discovered.ResourceCount));
+            if (envDir is null)
+            {
+                _settings.ModelsDir = ServerManager.NormalizeDirectoryPath(discovered.Path) ?? discovered.Path;
+                SaveSettings();
+            }
+            else
+            {
+                AppendLog(L10n.Format("msg.models_dir_from_env", envDir));
+            }
+        }
+        RefreshWorkspaceState();
+    }
+
+    private void ScanVoiceDir_Click(object sender, RoutedEventArgs e)
+    {
+        var roots = ServerManager.GetDataScanRoots(ActiveWorkspaceDir, ActiveServerRoot);
+        var discovered = ServerManager.DiscoverVoiceDir(roots);
+        var envDir = ServerManager.DetectEnvironmentVoiceDir();
+        if (discovered is null)
+        {
+            AppendLog(L10n.Format("msg.scan_voices_none", string.Join("; ", roots)));
+        }
+        else
+        {
+            AppendLog(L10n.Format("msg.scan_voices_found", discovered.Path, discovered.ResourceCount));
+            if (envDir is null)
+            {
+                _settings.VoiceDir = ServerManager.NormalizeDirectoryPath(discovered.Path) ?? discovered.Path;
+                SaveSettings();
+            }
+            else
+            {
+                AppendLog(L10n.Format("msg.voice_dir_from_env", envDir));
+            }
+        }
+        RefreshWorkspaceState();
     }
 
     private void OpenModelsDir_Click(object sender, RoutedEventArgs e)
     {
-        if (!ServerManager.IsValidPortableRoot(_settings.PortableRootDir)) return;
         var dir = ActiveModelsDir;
         Directory.CreateDirectory(dir);
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
@@ -1092,7 +1276,6 @@ public partial class MainWindow : Window
 
     private void OpenVoiceDir_Click(object sender, RoutedEventArgs e)
     {
-        if (!ServerManager.IsValidPortableRoot(_settings.PortableRootDir)) return;
         var dir = ActiveVoiceDir;
         Directory.CreateDirectory(dir);
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
@@ -1100,12 +1283,6 @@ public partial class MainWindow : Window
 
     private async void ImportVoice_Click(object sender, RoutedEventArgs e)
     {
-        if (!ServerManager.IsValidPortableRoot(_settings.PortableRootDir))
-        {
-            System.Windows.MessageBox.Show(L10n.Get("msg.select_root_first"), L10n.Get("msg.notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
             Title = L10n.Get("msg.import_title"),
@@ -1118,7 +1295,10 @@ public partial class MainWindow : Window
         {
             try
             {
-                var outWav = await VoiceLibraryManager.ImportAudioAsync(_settings.PortableRootDir, ActiveVoiceDir, file);
+                var outWav = await VoiceLibraryManager.ImportAudioAsync(
+                    ActiveServerRoot,
+                    ActiveVoiceDir,
+                    file);
                 AppendLog($"[VOICE] Imported: {Path.GetFileName(outWav)}");
             }
             catch (Exception ex)
@@ -1132,7 +1312,6 @@ public partial class MainWindow : Window
 
     private void SavePrompts_Click(object sender, RoutedEventArgs e)
     {
-        if (!ServerManager.IsValidPortableRoot(_settings.PortableRootDir)) return;
         VoicesGrid.CommitEdit(DataGridEditingUnit.Cell, true);
         VoicesGrid.CommitEdit(DataGridEditingUnit.Row, true);
         VoiceLibraryManager.SavePromptText(ActiveVoiceDir, _voices);
@@ -1168,9 +1347,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!ServerManager.IsValidPortableRoot(_settings.PortableRootDir))
+        var serverRoot = ActiveServerRoot;
+        if (serverRoot is null)
         {
-            System.Windows.MessageBox.Show(L10n.Get("msg.select_root_first"), L10n.Get("msg.notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            System.Windows.MessageBox.Show(L10n.Get("msg.server_not_found_body"), L10n.Get("msg.notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -1192,11 +1372,11 @@ public partial class MainWindow : Window
             int targetPort;
             if (_server.IsRunning)
             {
-                targetPort = _settings.Port;
+                targetPort = _server.ActiveInternalPort > 0 ? _server.ActiveInternalPort : _settings.Port;
             }
             else
             {
-                tempSession = await _server.StartTemporaryAsrSessionAsync(_settings.PortableRootDir, ActiveVoiceDir, _settings, asrInfo);
+                tempSession = await _server.StartTemporaryAsrSessionAsync(serverRoot, ActiveVoiceDir, _settings, asrInfo);
                 targetPort = tempSession.Port;
             }
 

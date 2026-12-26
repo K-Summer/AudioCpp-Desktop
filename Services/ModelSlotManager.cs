@@ -155,13 +155,21 @@ public sealed class ModelSlotManager : IDisposable
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(8));
                 var payload = JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = victim.Id });
+                var url = $"http://127.0.0.1:{port}/v1/models/unload";
+                _log?.Invoke($"[HTTP->] POST {url} payload={payload}");
                 using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-                using var resp = await _http.PostAsync(
-                    $"http://127.0.0.1:{port}/v1/models/unload", content, timeout.Token);
+                using var resp = await _http.PostAsync(url, content, timeout.Token);
+                var respBody = (await resp.Content.ReadAsStringAsync(timeout.Token)).Replace("\r", "").Replace("\n", " ");
+                if (respBody.Length > 1000) respBody = respBody[..1000] + "…";
                 if (resp.IsSuccessStatusCode)
                 {
+                    _log?.Invoke($"[HTTP<-] {(int)resp.StatusCode} {resp.ReasonPhrase} body={respBody}");
                     firstSeen.Remove(victim.Id);
                     _log?.Invoke(L10n.Format("msg.slot_unloaded", victim.Id, type.ToUpperInvariant(), limit));
+                }
+                else
+                {
+                    _log?.Invoke($"[HTTP<-] {(int)resp.StatusCode} {resp.ReasonPhrase} error={respBody}");
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

@@ -17,13 +17,22 @@ public sealed class ServerManager : IDisposable
     private readonly ModelSlotManager _slotManager;
     private Process? _process;
     private Process? _tempAsrProcess;
+    private LocalPortForwarder? _forwarder;
+    private int _internalPort;
     private readonly object _lock = new();
+
+    // 后端 audio.cpp 仅监听回环内部端口，该端口供桌面端直接调用与健康探测使用
+    public int ActiveInternalPort => Volatile.Read(ref _internalPort);
 
     public const int DefaultIdleUnloadMinutes = 5;
     // 环境变量：AUDIOCPP_SERVER_PATH 指定 exe/目录，AUDIOCPP_ROOT / AUDIOCPP_HOME 指定运行根目录
     public const string EnvServerPath = "AUDIOCPP_SERVER_PATH";
     public const string EnvRoot = "AUDIOCPP_ROOT";
     public const string EnvHome = "AUDIOCPP_HOME";
+    // 独立的数据目录环境变量：模型目录与参考音频目录不再绑定后端运行根目录
+    public const string EnvModelsDir = "AUDIOCPP_MODELS_DIR";
+    public const string EnvVoiceDir = "AUDIOCPP_VOICE_DIR";
+    public const string EnvReferenceDir = "AUDIOCPP_REFERENCE_DIR";
 
     public ServerManager()
     {
@@ -61,15 +70,42 @@ public sealed class ServerManager : IDisposable
     }
 
     /// <summary>
+    /// 归一化目录或文件路径：展开环境变量、解析相对路径并去除末尾分隔符。
+    /// 不要求路径必须已经存在，便于模型/参考音频目录指向待创建的新目录。
+    /// </summary>
+    public static string? NormalizeDirectoryPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var value = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+        if (string.IsNullOrWhiteSpace(value)) return null;
+
+        try
+        {
+            if (!Path.IsPathRooted(value))
+            {
+                value = Path.Combine(AppContext.BaseDirectory, value);
+            }
+            var full = Path.GetFullPath(value);
+            var root = Path.GetPathRoot(full) ?? string.Empty;
+            return full.Length <= root.Length
+                ? full
+                : full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// 将用户/环境变量提供的路径归一化为 audio.cpp 运行根目录：
     /// 支持根目录（含 bin\audiocpp_server.exe）、bin 目录或 audiocpp_server.exe 文件本身。
     /// 归一化后可能为“含 bin\audiocpp_server.exe 的根目录”，也可能是“直接包含 exe 的目录”。
     /// </summary>
     public static string? NormalizePortableRoot(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        var value = path.Trim().Trim('"');
-        if (string.IsNullOrWhiteSpace(value)) return null;
+        var value = NormalizeDirectoryPath(path);
+        if (value is null) return null;
 
         try
         {
@@ -80,7 +116,7 @@ public sealed class ServerManager : IDisposable
                     return null;
                 }
 
-                var exeDir = Path.GetDirectoryName(Path.GetFullPath(value));
+                var exeDir = Path.GetDirectoryName(value);
                 if (string.IsNullOrWhiteSpace(exeDir)) return null;
                 // 标准布局是 <root>\bin\audiocpp_server.exe，这里回退到 bin 的上一级作为根目录
                 if (string.Equals(Path.GetFileName(exeDir), "bin", StringComparison.OrdinalIgnoreCase)
@@ -93,20 +129,19 @@ public sealed class ServerManager : IDisposable
 
             if (Directory.Exists(value))
             {
-                var full = Path.GetFullPath(value);
-                if (File.Exists(Path.Combine(full, "bin", "audiocpp_server.exe")))
+                if (File.Exists(Path.Combine(value, "bin", "audiocpp_server.exe")))
                 {
-                    return full;
+                    return value;
                 }
-                if (File.Exists(Path.Combine(full, "audiocpp_server.exe")))
+                if (File.Exists(Path.Combine(value, "audiocpp_server.exe")))
                 {
                     // 传入的是 bin 目录时仍以 <root> 作为运行根目录
-                    if (string.Equals(Path.GetFileName(full), "bin", StringComparison.OrdinalIgnoreCase)
-                        && Directory.GetParent(full) is { } parent)
+                    if (string.Equals(Path.GetFileName(value), "bin", StringComparison.OrdinalIgnoreCase)
+                        && Directory.GetParent(value) is { } parent)
                     {
                         return parent.FullName;
                     }
-                    return full;
+                    return value;
                 }
             }
         }
@@ -132,6 +167,26 @@ public sealed class ServerManager : IDisposable
         return null;
     }
 
+    /// <summary>
+    /// 从独立环境变量读取模型/参考音频目录；目录允许尚未创建，后续使用时会自动创建。
+    /// </summary>
+    private static string? DetectEnvironmentDirectory(params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var raw = Environment.GetEnvironmentVariable(name);
+            var normalized = NormalizeDirectoryPath(raw);
+            if (normalized is not null) return normalized;
+        }
+        return null;
+    }
+
+    public static string? DetectEnvironmentModelsDir()
+        => DetectEnvironmentDirectory(EnvModelsDir, "AUDIOCPP_MODEL_DIR");
+
+    public static string? DetectEnvironmentVoiceDir()
+        => DetectEnvironmentDirectory(EnvVoiceDir, EnvReferenceDir, "AUDIOCPP_VOICES_DIR");
+
     public static string? ResolveServerExePath(string? portableRoot)
     {
         var root = NormalizePortableRoot(portableRoot);
@@ -142,22 +197,144 @@ public sealed class ServerManager : IDisposable
         return File.Exists(rootExe) ? Path.GetFullPath(rootExe) : null;
     }
 
+    /// <summary>
+    /// 解析工作目录：任意已存在的目录均可作为工作目录，不再要求其中包含 audio.cpp / server。
+    /// 未配置或配置目录不存在时回退到程序所在目录。
+    /// </summary>
+    public static string ResolveWorkspaceDir(string? savedWorkspaceDir, string? appBaseDir = null)
+    {
+        var saved = NormalizeDirectoryPath(savedWorkspaceDir);
+        if (saved is not null && Directory.Exists(saved)) return saved;
+
+        var appBase = NormalizeDirectoryPath(appBaseDir) ?? NormalizeDirectoryPath(AppContext.BaseDirectory);
+        return appBase ?? AppContext.BaseDirectory;
+    }
+
+    /// <summary>
+    /// 解析后端运行根目录（服务程序所在目录），与工作目录、模型目录、参考音频目录相互独立。
+    /// 优先级：环境变量 > 工作目录（若包含 server）> 程序所在目录 > 当前工作目录 > 系统 PATH。
+    /// </summary>
+    public static string? ResolveServerRoot(string? workspaceDir, string? appBaseDir = null)
+    {
+        var envRoot = DetectEnvironmentPortableRoot();
+        if (envRoot is not null) return envRoot;
+
+        var appBase = NormalizeDirectoryPath(appBaseDir) ?? NormalizeDirectoryPath(AppContext.BaseDirectory);
+        foreach (var candidate in new[] { workspaceDir, appBase, Environment.CurrentDirectory })
+        {
+            var normalized = NormalizePortableRoot(candidate);
+            if (normalized is not null) return normalized;
+        }
+
+        // 最后遍历系统 PATH 查找 audio.cpp server 可执行文件并返回其所在运行根目录
+        var pathExe = FindServerExecutableInPath();
+        return pathExe is null ? null : NormalizePortableRoot(pathExe);
+    }
+
+    /// <summary>
+    /// 返回 PATH 中需要查找的 audio.cpp server 可执行文件候选名（兼容 Windows 与类 Unix 命名）。
+    /// </summary>
+    public static IReadOnlyList<string> GetServerExecutableFileNames()
+    {
+        return OperatingSystem.IsWindows()
+            ? new[] { "audiocpp_server.exe", "audiocpp_server", "audio.cpp server.exe", "audio.cpp server" }
+            : new[] { "audiocpp_server", "audiocpp_server.exe", "audio.cpp server", "audio.cpp server.exe" };
+    }
+
+    /// <summary>
+    /// 读取系统 PATH 环境变量并遍历其中所有目录，查找名为 audio.cpp server 的可执行文件，
+    /// 返回其绝对路径；未找到时返回 null。使用 Path.PathSeparator 兼容 Windows 的 ';' 与 Unix 的 ':'。
+    /// </summary>
+    public static string? FindServerExecutableInPath()
+    {
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrWhiteSpace(pathEnv)) return null;
+
+        var fileNames = GetServerExecutableFileNames();
+        foreach (var rawEntry in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var directory = NormalizePathEntry(rawEntry);
+            if (directory is null) continue;
+
+            foreach (var fileName in fileNames)
+            {
+                try
+                {
+                    var fullPath = Path.GetFullPath(Path.Combine(directory, fileName));
+                    if (IsExecutableFile(fullPath)) return fullPath;
+                }
+                catch
+                {
+                    // 忽略非法路径或不可访问的 PATH 目录
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 在系统 PATH 中查找 audio.cpp server 可执行文件；失败时返回明确的未找到提示。
+    /// </summary>
+    public static bool TryFindServerExecutableInPath(out string? executablePath, out string message)
+    {
+        executablePath = FindServerExecutableInPath();
+        if (executablePath is not null)
+        {
+            message = $"已通过 PATH 找到 audio.cpp server 可执行文件：{executablePath}";
+            return true;
+        }
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        message = string.IsNullOrWhiteSpace(pathEnv)
+            ? "未找到 audio.cpp server：系统 PATH 环境变量为空或未设置。"
+            : "未找到 audio.cpp server：已遍历系统 PATH 中的所有目录，未找到 audiocpp_server(.exe) 或 audio.cpp server 可执行文件。";
+        return false;
+    }
+
+    private static string? NormalizePathEntry(string rawEntry)
+    {
+        var entry = rawEntry.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(entry)) return null;
+        entry = Environment.ExpandEnvironmentVariables(entry);
+
+        // 兼容类 Unix 环境中的 ~ / ~/bin 写法
+        if (entry == "~" || entry.StartsWith("~/", StringComparison.Ordinal) || entry.StartsWith("~\\", StringComparison.Ordinal))
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrWhiteSpace(home)) return null;
+            entry = entry.Length == 1 ? home : Path.Combine(home, entry[2..]);
+        }
+
+        try
+        {
+            return Path.GetFullPath(entry);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsExecutableFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return false;
+            if (OperatingSystem.IsWindows()) return true;
+            var mode = File.GetUnixFileMode(path);
+            const UnixFileMode executeMask = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+            return (mode & executeMask) != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static string? DetectPortableRoot(string? savedRoot)
     {
         // 优先级：环境变量指定路径 -> 已保存/历史选择目录 -> 程序所在目录 -> 当前工作目录
-        var candidates = new List<string>();
-        var envRoot = DetectEnvironmentPortableRoot();
-        if (!string.IsNullOrWhiteSpace(envRoot)) candidates.Add(envRoot);
-        if (!string.IsNullOrWhiteSpace(savedRoot)) candidates.Add(savedRoot);
-        candidates.Add(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        candidates.Add(Environment.CurrentDirectory);
-
-        foreach (var dir in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            var normalized = NormalizePortableRoot(dir);
-            if (normalized is not null) return normalized;
-        }
-        return null;
+        return ResolveServerRoot(savedRoot);
     }
 
     public static bool IsValidPortableRoot(string? dir)
@@ -165,44 +342,179 @@ public sealed class ServerManager : IDisposable
         return NormalizePortableRoot(dir) is not null;
     }
 
-    public static string ResolveModelsDir(string portableRoot, string? savedModelsDir)
+    public sealed record ResourceDirectoryCandidate(string Path, int ResourceCount);
+
+    private static readonly string[] ModelDirectoryNames = ["models", "model", "models-gguf", "gguf"];
+    private static readonly string[] VoiceDirectoryNames = ["voice-library", "voices", "voice", "reference-audio", "references", "reference"];
+    private static readonly HashSet<string> ScanSkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        if (!string.IsNullOrWhiteSpace(savedModelsDir) && Directory.Exists(savedModelsDir))
-            return Path.GetFullPath(savedModelsDir);
+        ".git", ".vs", ".vscode", ".idea", "node_modules", "bin", "obj", "packages",
+        "$RECYCLE.BIN", "System Volume Information", "Windows", "Program Files", "Program Files (x86)"
+    };
 
-        var local = Path.Combine(portableRoot, "models");
-        if (Directory.Exists(local) && Directory.GetFiles(local, "*.gguf").Length > 0)
-            return Path.GetFullPath(local);
+    /// <summary>
+    /// 汇总自动扫描候选根目录：工作目录、程序目录、当前工作目录、后端根目录及其上级目录。
+    /// 工作目录与程序目录优先，结果去重并只保留存在的目录。
+    /// </summary>
+    public static IReadOnlyList<string> GetDataScanRoots(string? workspaceDir, string? serverRoot, string? appBaseDir = null)
+    {
+        var roots = new List<string>();
+        var normalizedWorkspace = NormalizeDirectoryPath(workspaceDir);
+        var normalizedAppBase = NormalizeDirectoryPath(appBaseDir) ?? NormalizeDirectoryPath(AppContext.BaseDirectory);
+        var normalizedCwd = NormalizeDirectoryPath(Environment.CurrentDirectory);
+        var normalizedServerRoot = NormalizePortableRoot(serverRoot);
 
-        var parent = Directory.GetParent(portableRoot)?.FullName;
-        if (!string.IsNullOrWhiteSpace(parent))
+        foreach (var dir in new[] { normalizedWorkspace, normalizedAppBase, normalizedCwd, normalizedServerRoot })
         {
-            var sibling = Path.Combine(parent, "models");
-            if (Directory.Exists(sibling) && Directory.GetFiles(sibling, "*.gguf").Length > 0)
-                return Path.GetFullPath(sibling);
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+            {
+                roots.Add(dir);
+            }
+        }
+        foreach (var dir in new[] { normalizedWorkspace, normalizedAppBase, normalizedCwd, normalizedServerRoot })
+        {
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) && Directory.GetParent(dir) is { } parent)
+            {
+                roots.Add(parent.FullName);
+            }
         }
 
-        return Path.GetFullPath(local);
+        return roots.Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists).ToList();
     }
 
-    public static string ResolveVoiceDir(string portableRoot, string? savedVoiceDir)
+    /// <summary>
+    /// 在若干候选根目录下自动扫描包含可用模型（GGUF）的目录并返回最优结果。
+    /// </summary>
+    public static ResourceDirectoryCandidate? DiscoverModelsDir(IReadOnlyList<string> scanRoots)
+        => DiscoverResourceDirectory(scanRoots, isModel: true);
+
+    /// <summary>
+    /// 在若干候选根目录下自动扫描包含参考音频（.wav）的目录并返回最优结果。
+    /// </summary>
+    public static ResourceDirectoryCandidate? DiscoverVoiceDir(IReadOnlyList<string> scanRoots)
+        => DiscoverResourceDirectory(scanRoots, isModel: false);
+
+    private static ResourceDirectoryCandidate? DiscoverResourceDirectory(IReadOnlyList<string> scanRoots, bool isModel)
     {
-        if (!string.IsNullOrWhiteSpace(savedVoiceDir) && Directory.Exists(savedVoiceDir))
-            return Path.GetFullPath(savedVoiceDir);
+        var pattern = isModel ? "*.gguf" : "*.wav";
+        var preferredNames = isModel ? ModelDirectoryNames : VoiceDirectoryNames;
+        ResourceDirectoryCandidate? best = null;
+        var bestScore = long.MinValue;
+        var visited = 0;
 
-        var local = Path.Combine(portableRoot, "voice-library");
-        if (Directory.Exists(local) && Directory.GetFiles(local, "*.wav").Length > 0)
-            return Path.GetFullPath(local);
-
-        var parent = Directory.GetParent(portableRoot)?.FullName;
-        if (!string.IsNullOrWhiteSpace(parent))
+        for (var rootIndex = 0; rootIndex < scanRoots.Count; rootIndex++)
         {
-            var sibling = Path.Combine(parent, "voice-library");
-            if (Directory.Exists(sibling) && Directory.GetFiles(sibling, "*.wav").Length > 0)
-                return Path.GetFullPath(sibling);
+            var root = NormalizeDirectoryPath(scanRoots[rootIndex]);
+            if (root is null || !Directory.Exists(root)) continue;
+
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var directCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            visited = 0;
+            WalkResourceDirectory(root, pattern, 0, counts, directCounts, ref visited);
+
+            foreach (var (dir, count) in counts)
+            {
+                if (count <= 0) continue;
+                var isNamed = preferredNames.Contains(Path.GetFileName(dir), StringComparer.OrdinalIgnoreCase);
+                var hasDirect = directCounts.TryGetValue(dir, out var direct) && direct > 0;
+                // 数量优先；数量相同时优先命名目录（models / voice-library 等），其次优先具体子目录而非整个工作目录
+                var score = (long)count * 10000
+                    + (isNamed ? 100 : 0)
+                    + (string.Equals(dir, root, StringComparison.OrdinalIgnoreCase) ? 0 : 10)
+                    + (hasDirect ? 1 : 0);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = new ResourceDirectoryCandidate(dir, count);
+                }
+            }
+        }
+        return best;
+    }
+
+    private static int WalkResourceDirectory(
+        string dir,
+        string pattern,
+        int depth,
+        Dictionary<string, int> counts,
+        Dictionary<string, int> directCounts,
+        ref int visited)
+    {
+        if (depth > 2 || visited >= 2000) return 0;
+        visited++;
+
+        var total = 0;
+        try
+        {
+            var files = Directory.GetFiles(dir, pattern, SearchOption.TopDirectoryOnly);
+            if (files.Length > 0)
+            {
+                directCounts[dir] = files.Length;
+                total += files.Length;
+            }
+
+            if (depth < 2 && visited < 2000)
+            {
+                foreach (var subDir in Directory.GetDirectories(dir))
+                {
+                    var name = Path.GetFileName(subDir);
+                    if (string.IsNullOrEmpty(name) || name.StartsWith('.') || ScanSkippedDirectories.Contains(name)) continue;
+                    var attributes = File.GetAttributes(subDir);
+                    if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    total += WalkResourceDirectory(subDir, pattern, depth + 1, counts, directCounts, ref visited);
+                }
+            }
+        }
+        catch
+        {
+            // 无权限或不可读目录跳过
         }
 
-        return Path.GetFullPath(local);
+        if (total > 0)
+        {
+            counts[dir] = total;
+        }
+        return total;
+    }
+
+    /// <summary>
+    /// 解析模型目录，优先级：AUDIOCPP_MODELS_DIR 环境变量 > 界面保存目录 > 自动扫描 > 工作目录下 models。
+    /// 与后端运行目录环境变量（AUDIOCPP_ROOT 等）完全独立。
+    /// </summary>
+    public static string ResolveModelsDir(string? workspaceDir, string? savedModelsDir, string? appBaseDir = null, string? serverRoot = null)
+    {
+        var envDir = DetectEnvironmentModelsDir();
+        if (envDir is not null) return envDir;
+
+        var saved = NormalizeDirectoryPath(savedModelsDir);
+        if (saved is not null) return saved;
+
+        var roots = GetDataScanRoots(workspaceDir, serverRoot, appBaseDir);
+        var discovered = DiscoverModelsDir(roots);
+        if (discovered is not null) return Path.GetFullPath(discovered.Path);
+
+        var workspace = ResolveWorkspaceDir(workspaceDir, appBaseDir);
+        return Path.GetFullPath(Path.Combine(workspace, "models"));
+    }
+
+    /// <summary>
+    /// 解析参考音频（音色）目录，优先级与模型目录一致：
+    /// AUDIOCPP_VOICE_DIR / AUDIOCPP_REFERENCE_DIR 环境变量 > 界面保存目录 > 自动扫描 > 工作目录下 voice-library。
+    /// </summary>
+    public static string ResolveVoiceDir(string? workspaceDir, string? savedVoiceDir, string? appBaseDir = null, string? serverRoot = null)
+    {
+        var envDir = DetectEnvironmentVoiceDir();
+        if (envDir is not null) return envDir;
+
+        var saved = NormalizeDirectoryPath(savedVoiceDir);
+        if (saved is not null) return saved;
+
+        var roots = GetDataScanRoots(workspaceDir, serverRoot, appBaseDir);
+        var discovered = DiscoverVoiceDir(roots);
+        if (discovered is not null) return Path.GetFullPath(discovered.Path);
+
+        var workspace = ResolveWorkspaceDir(workspaceDir, appBaseDir);
+        return Path.GetFullPath(Path.Combine(workspace, "voice-library"));
     }
 
     /// <summary>
@@ -314,7 +626,102 @@ public sealed class ServerManager : IDisposable
         return "127.0.0.1";
     }
 
-    public string WriteServerConfig(string portableRoot, string modelsDir, string voiceDir, GuiSettings settings, List<InstalledModelInfo> models)
+    /// <summary>
+    /// 获取本机可用的局域网 IPv6 地址（优先全局单播，其次 ULA；跳过回环/链路本地/组播/Teredo/6to4）。
+    /// 未找到时返回 null。
+    /// </summary>
+    public static string? GetLanIpv6Address()
+    {
+        string? best = null;
+        var bestScore = -1;
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                var name = ni.Name;
+                if (name.Contains("Loopback", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("vEthernet", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("WSL", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("VMware", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("Meta", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("Teredo", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("ISATAP", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetworkV6) continue;
+                    var addr = ua.Address;
+                    if (IPAddress.IsLoopback(addr) || addr.IsIPv6LinkLocal || addr.IsIPv6SiteLocal
+                        || addr.IsIPv6Multicast || addr.IsIPv4MappedToIPv6)
+                    {
+                        continue;
+                    }
+                    var text = addr.ToString();
+                    if (text.StartsWith("2001:0:", StringComparison.OrdinalIgnoreCase)
+                        || text.StartsWith("2002:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue; // 跳过 Teredo / 6to4 隧道地址
+                    }
+                    var firstByte = addr.GetAddressBytes()[0];
+                    var score = (firstByte & 0xE0) == 0x20 ? 3 : (firstByte & 0xFE) == 0xFC ? 2 : 1;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        best = text;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 无法枚举网络接口时视为无可用局域网 IPv6
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// 生成 HTTP URL，自动为 IPv6 字面量地址添加方括号（如 http://[::1]:18080）。
+    /// </summary>
+    public static string FormatHttpUrl(string host, int port, string path = "")
+    {
+        var normalized = (host ?? string.Empty).Trim();
+        if (normalized.StartsWith('[') && normalized.EndsWith(']'))
+        {
+            return $"http://{normalized}:{port}{path}";
+        }
+        return normalized.Contains(':')
+            ? $"http://[{normalized}]:{port}{path}"
+            : $"http://{normalized}:{port}{path}";
+    }
+
+    /// <summary>
+    /// 桌面端生成的 server.json 统一写入独立可写目录，不再写入 audio.cpp 运行根目录，
+    /// 避免环境变量指向的系统级/只读/共享目录无法写入或覆盖用户已有配置。
+    /// </summary>
+    public static string ResolveRuntimeConfigDir()
+    {
+        var baseDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(baseDir)) baseDir = AppContext.BaseDirectory;
+        var preferred = Path.Combine(baseDir, "AudioCppDesktop");
+        try
+        {
+            Directory.CreateDirectory(preferred);
+            return preferred;
+        }
+        catch
+        {
+            var fallback = Path.Combine(Path.GetTempPath(), "AudioCppDesktop");
+            Directory.CreateDirectory(fallback);
+            return fallback;
+        }
+    }
+
+    public string WriteServerConfig(string portableRoot, string modelsDir, string voiceDir, GuiSettings settings, List<InstalledModelInfo> models, int? listenPort = null)
     {
         var voiceDirPosix = Path.GetFullPath(voiceDir).Replace('\\', '/');
         Directory.CreateDirectory(voiceDir);
@@ -329,11 +736,11 @@ public sealed class ServerManager : IDisposable
         // 启用分类型槽位控制时需开启 ui_management，以便调用 /v1/models/unload 接口
         var needsSlotManagement = ttsLimit > 0 || asrLimit > 0;
 
-        // 生成主站配置：包含 TTS/ASR 分类型常驻上限、空闲卸载与模型实际运行模式
+        // 生成主站配置：audio.cpp 仅监听本机回环内部端口，公共端口由桌面端双栈 IPv4/IPv6 转发器负责
         var configObj = new Dictionary<string, object>
         {
-            ["host"] = "0.0.0.0",
-            ["port"] = settings.Port,
+            ["host"] = "127.0.0.1",
+            ["port"] = listenPort ?? settings.Port,
             ["backend"] = settings.Backend,
             ["device"] = 0,
             ["threads"] = Math.Max(1, settings.Threads),
@@ -355,7 +762,8 @@ public sealed class ServerManager : IDisposable
         };
 
         var json = JsonSerializer.Serialize(configObj, new JsonSerializerOptions { WriteIndented = true });
-        var configPath = Path.Combine(portableRoot, "server.json");
+        // 配置写入桌面端独立目录，保持与运行根目录解耦；portableRoot 仍作为后端工作目录使用
+        var configPath = Path.Combine(ResolveRuntimeConfigDir(), "server.json");
         File.WriteAllText(configPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         return configPath;
     }
@@ -364,12 +772,19 @@ public sealed class ServerManager : IDisposable
     {
         if (IsRunning) return true;
 
-        // 兼容 <root>\bin\audiocpp_server.exe 与 <root>\audiocpp_server.exe 两种布局
-        var runtimeRoot = NormalizePortableRoot(portableRoot) ?? portableRoot;
+        // 兼容 <root>\bin\audiocpp_server.exe 与 <root>\audiocpp_server.exe 两种布局，
+        // 若传入的是普通工作目录则通过环境变量/程序目录继续解析服务程序位置
+        var runtimeRoot = NormalizePortableRoot(portableRoot) ?? ResolveServerRoot(portableRoot);
+        if (runtimeRoot is null)
+        {
+            TryFindServerExecutableInPath(out _, out var pathMessage);
+            LogReceived?.Invoke($"[ERROR] {pathMessage}（已检查路径 {portableRoot}，也可通过环境变量 {EnvRoot} / {EnvServerPath} 指定 audio.cpp 目录）");
+            return false;
+        }
         var exePath = ResolveServerExePath(runtimeRoot);
         if (exePath is null)
         {
-            LogReceived?.Invoke($"[ERROR] 未找到服务程序: {Path.Combine(portableRoot, "bin", "audiocpp_server.exe")}（也可通过环境变量 {EnvRoot} / {EnvServerPath} 指定 audio.cpp 目录）");
+            LogReceived?.Invoke($"[ERROR] 未找到服务程序: {Path.Combine(runtimeRoot, "bin", "audiocpp_server.exe")}（也可通过环境变量 {EnvRoot} / {EnvServerPath} 指定 audio.cpp 目录）");
             return false;
         }
 
@@ -380,9 +795,41 @@ public sealed class ServerManager : IDisposable
             return false;
         }
 
-        var configPath = WriteServerConfig(runtimeRoot, modelsDir, voiceDir, settings, models);
+        // audio.cpp 上游仅支持 IPv4 绑定；这里由桌面端在公共端口启动 IPv4+IPv6 双栈转发器，
+        // 后端只监听本机回环内部端口，从而对 IPv6 客户端提供完整的 OpenAI 兼容 API。
+        var internalPort = GetFreeLocalPort();
+        LocalPortForwarder forwarder;
+        try
+        {
+            forwarder = new LocalPortForwarder(settings.Port, new IPEndPoint(IPAddress.Loopback, internalPort));
+        }
+        catch (Exception ex)
+        {
+            LogReceived?.Invoke($"[ERROR] 无法监听公共端口 {settings.Port}（IPv4/IPv6）：{ex.Message}");
+            return false;
+        }
+
+        string configPath;
+        try
+        {
+            configPath = WriteServerConfig(runtimeRoot, modelsDir, voiceDir, settings, models, internalPort);
+        }
+        catch (Exception ex)
+        {
+            forwarder.Dispose();
+            LogReceived?.Invoke($"[ERROR] 无法写入服务配置：{ex.Message}");
+            return false;
+        }
+
+        lock (_lock)
+        {
+            _forwarder = forwarder;
+            _internalPort = internalPort;
+        }
+
         LogReceived?.Invoke(
-            $"[INFO] 已生成配置: {configPath} ({models.Count} 个模型, 后端={settings.Backend.ToUpperInvariant()}, 端口={settings.Port}, " +
+            $"[INFO] 已生成配置: {configPath} ({models.Count} 个模型, 后端={settings.Backend.ToUpperInvariant()}, " +
+            $"公共端口={settings.Port}（{(forwarder.DualStack ? "IPv4+IPv6 双栈" : "仅 IPv4（系统未启用 IPv6）")}）, 后端内部端口={internalPort}, " +
             $"TTS上限={ResolveMaxLoadedTts(settings)}, ASR上限={ResolveMaxLoadedAsr(settings)}, 空闲卸载={ResolveIdleUnloadMinutes(settings)}分钟)");
 
         // PATH 需包含 exe 实际所在目录，兼容 exe 位于根目录或 bin 子目录的两种运行包
@@ -390,7 +837,7 @@ public sealed class ServerManager : IDisposable
         var psi = new ProcessStartInfo
         {
             FileName = exePath,
-            Arguments = $"--config \"{configPath}\"",
+            Arguments = $"--config \"{configPath}\" --log",
             WorkingDirectory = runtimeRoot,
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -404,12 +851,13 @@ public sealed class ServerManager : IDisposable
         psi.Environment["PATH"] = $"{binDir};{existingPath}";
 
         var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        proc.OutputDataReceived += (_, e) => { if (e.Data is not null) LogReceived?.Invoke(e.Data); };
+        proc.OutputDataReceived += (_, e) => { if (e.Data is not null && !IsNoisyTraceLine(e.Data)) LogReceived?.Invoke(e.Data); };
         proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) LogReceived?.Invoke(e.Data); };
         proc.Exited += (_, _) =>
         {
-            // 服务进程退出后停止槽位轮询，避免继续访问已关闭的端口
+            // 服务进程退出后停止槽位轮询与公共端口转发，避免继续访问已关闭的端口
             _slotManager.Stop();
+            StopForwarder();
             LogReceived?.Invoke($"[INFO] audiocpp_server 已退出 (code={proc.ExitCode})");
             RunningStateChanged?.Invoke(false);
         };
@@ -421,6 +869,11 @@ public sealed class ServerManager : IDisposable
 
         if (!proc.Start())
         {
+            lock (_lock)
+            {
+                _process = null;
+            }
+            StopForwarder();
             LogReceived?.Invoke("[ERROR] 无法启动 audiocpp_server.exe");
             RunningStateChanged?.Invoke(false);
             return false;
@@ -430,19 +883,28 @@ public sealed class ServerManager : IDisposable
         proc.BeginErrorReadLine();
         // 服务就绪前启动槽位监控；轮询请求失败会自动重试，不阻塞就绪检测
         RunningStateChanged?.Invoke(true);
-        _slotManager.Start(settings.Port, ResolveMaxLoadedTts(settings), ResolveMaxLoadedAsr(settings));
+        _slotManager.Start(internalPort, ResolveMaxLoadedTts(settings), ResolveMaxLoadedAsr(settings));
 
-        // Wait up to 15s for HTTP readiness
-        var probeUrl = $"http://127.0.0.1:{settings.Port}/v1/models";
+        // Wait up to 15s for HTTP readiness（直接探测本地内部端口）
+        var probeUrl = $"http://127.0.0.1:{internalPort}/v1/models";
         for (var i = 0; i < 30; i++)
         {
-            if (ct.IsCancellationRequested || proc.HasExited) return false;
+            if (ct.IsCancellationRequested || proc.HasExited)
+            {
+                StopForwarder();
+                return false;
+            }
             try
             {
                 using var resp = await _http.GetAsync(probeUrl, ct);
                 if ((int)resp.StatusCode < 500)
                 {
-                    LogReceived?.Invoke($"[READY] 服务已就绪: http://127.0.0.1:{settings.Port} (局域网: http://{GetLanIpAddress()}:{settings.Port})");
+                    var readyParts = new List<string> { $"本地: {FormatHttpUrl("127.0.0.1", settings.Port)}" };
+                    if (forwarder.DualStack) readyParts.Add($"IPv6本地: {FormatHttpUrl("::1", settings.Port)}");
+                    readyParts.Add($"局域网IPv4: {FormatHttpUrl(GetLanIpAddress(), settings.Port)}");
+                    var lanIpv6 = GetLanIpv6Address();
+                    if (lanIpv6 is not null) readyParts.Add($"局域网IPv6: {FormatHttpUrl(lanIpv6, settings.Port)}");
+                    LogReceived?.Invoke($"[READY] 服务已就绪: {string.Join(" | ", readyParts)}");
                     return true;
                 }
             }
@@ -457,10 +919,23 @@ public sealed class ServerManager : IDisposable
         return !proc.HasExited;
     }
 
+    private void StopForwarder()
+    {
+        LocalPortForwarder? forwarder;
+        lock (_lock)
+        {
+            forwarder = _forwarder;
+            _forwarder = null;
+            _internalPort = 0;
+        }
+        try { forwarder?.Dispose(); } catch { }
+    }
+
     public void Stop(bool silent = false)
     {
-        // 停止主服务前先终止槽位监控，防止轮询在进程退出后继续触发卸载请求
+        // 停止主服务前先终止槽位监控与公共端口转发，避免端口继续对外接受连接
         _slotManager.Stop();
+        StopForwarder();
         Process? proc;
         lock (_lock)
         {
@@ -499,14 +974,38 @@ public sealed class ServerManager : IDisposable
             ["voice"] = voiceName,
             ["response_format"] = "wav"
         };
-        var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-        using var resp = await _http.PostAsync($"http://127.0.0.1:{port}/v1/audio/speech", content, ct);
+        var payloadJson = JsonSerializer.Serialize(payload);
+        var url = $"http://127.0.0.1:{port}/v1/audio/speech";
+        LogReceived?.Invoke($"[HTTP->] POST {url} payload={FormatPayloadForLog(payloadJson)}");
+        var sw = Stopwatch.StartNew();
+        using var content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+        using var resp = await _http.PostAsync(url, content, ct);
+        var status = $"{(int)resp.StatusCode} {resp.ReasonPhrase}";
         if (!resp.IsSuccessStatusCode)
         {
             var errBody = await resp.Content.ReadAsStringAsync(ct);
+            LogReceived?.Invoke($"[HTTP<-] {status} error={FormatPayloadForLog(errBody)} ({sw.ElapsedMilliseconds} ms)");
             throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}: {errBody}");
         }
-        return await resp.Content.ReadAsByteArrayAsync(ct);
+        var wavBytes = await resp.Content.ReadAsByteArrayAsync(ct);
+        var contentType = resp.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
+        LogReceived?.Invoke(
+            $"[HTTP<-] {status} contentType={contentType} bytes={wavBytes.Length} ({wavBytes.Length / 1024.0:F1} KB) ({sw.ElapsedMilliseconds} ms)");
+        return wavBytes;
+    }
+
+    private static bool IsNoisyTraceLine(string line)
+    {
+        // audio.cpp --log 启动时会输出大量 runtime.model.contract_spec TRACE 行，过滤以减少控制台噪声
+        return line.StartsWith("[TRACE ", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("runtime.model.contract_spec", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string FormatPayloadForLog(string? body, int maxLength = 2000)
+    {
+        if (string.IsNullOrEmpty(body)) return string.Empty;
+        var singleLine = body.Replace("\r", "").Replace("\n", " ");
+        return singleLine.Length <= maxLength ? singleLine : singleLine[..maxLength] + "…";
     }
 
     private static int GetFreeLocalPort()
@@ -599,7 +1098,11 @@ public sealed class ServerManager : IDisposable
         CancellationToken ct = default)
     {
         // 临时 ASR 实例同样解析环境变量/运行根目录，兼容标准 bin 布局与根目录直接放 exe
-        var runtimeRoot = NormalizePortableRoot(portableRoot) ?? portableRoot;
+        var runtimeRoot = NormalizePortableRoot(portableRoot) ?? ResolveServerRoot(portableRoot);
+        if (runtimeRoot is null)
+        {
+            throw new FileNotFoundException($"未找到 audiocpp_server.exe，请设置环境变量 {EnvRoot} / {EnvServerPath} 或将其放在程序目录中。");
+        }
         var exePath = ResolveServerExePath(runtimeRoot);
         if (exePath is null)
         {
@@ -644,7 +1147,7 @@ public sealed class ServerManager : IDisposable
         var psi = new ProcessStartInfo
         {
             FileName = exePath,
-            Arguments = $"--config \"{configPath}\"",
+            Arguments = $"--config \"{configPath}\" --log",
             WorkingDirectory = runtimeRoot,
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -661,7 +1164,7 @@ public sealed class ServerManager : IDisposable
         var proc = new Process { StartInfo = psi };
         proc.OutputDataReceived += (_, e) =>
         {
-            if (e.Data is not null) LogReceived?.Invoke($"[ASR-TMP] {e.Data}");
+            if (e.Data is not null && !IsNoisyTraceLine(e.Data)) LogReceived?.Invoke($"[ASR-TMP] {e.Data}");
         };
         proc.ErrorDataReceived += (_, e) =>
         {
@@ -730,16 +1233,24 @@ public sealed class ServerManager : IDisposable
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(asrModelId), "model");
         var bytes = await File.ReadAllBytesAsync(wavPath, ct);
+        var fileName = Path.GetFileName(wavPath);
         var fileContent = new ByteArrayContent(bytes);
         fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-        form.Add(fileContent, "file", Path.GetFileName(wavPath));
+        form.Add(fileContent, "file", fileName);
 
-        using var resp = await _http.PostAsync($"http://127.0.0.1:{port}/v1/audio/transcriptions", form, ct);
+        var url = $"http://127.0.0.1:{port}/v1/audio/transcriptions";
+        LogReceived?.Invoke(
+            $"[HTTP->] POST {url} multipart(model={asrModelId}, file={fileName}, bytes={bytes.Length}, {bytes.Length / 1024.0:F1} KB)");
+        var sw = Stopwatch.StartNew();
+        using var resp = await _http.PostAsync(url, form, ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
+        var status = $"{(int)resp.StatusCode} {resp.ReasonPhrase}";
         if (!resp.IsSuccessStatusCode)
         {
+            LogReceived?.Invoke($"[HTTP<-] {status} error={FormatPayloadForLog(body)} ({sw.ElapsedMilliseconds} ms)");
             throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}: {body}");
         }
+        LogReceived?.Invoke($"[HTTP<-] {status} body={FormatPayloadForLog(body)} ({sw.ElapsedMilliseconds} ms)");
 
         try
         {
