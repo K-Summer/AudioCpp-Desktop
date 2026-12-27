@@ -22,6 +22,8 @@ public sealed class GuiSettings
     public string DownloadSource { get; set; } = "modelscope";
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public string Language { get; set; } = string.Empty;
+    // 日志显示的最低级别阈值（Debug/Info/Warn/Error）
+    public string LogLevel { get; set; } = "Info";
 }
 
 public sealed class ModelEntry : INotifyPropertyChanged

@@ -242,15 +242,27 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
-                            <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                                <TextBlock x:Name="LblLiveLogs" Style="{StaticResource SectionTitle}" Text="实时服务日志" VerticalAlignment="Center"/>
-                                <Button x:Name="BtnClearLogs" DockPanel.Dock="Right" HorizontalAlignment="Right" Content="清空日志" Style="{StaticResource SmallButton}" Padding="10,4" Click="ClearLogs_Click"/>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,10" LastChildFill="False">
+                                <TextBlock x:Name="LblLiveLogs" DockPanel.Dock="Left" Style="{StaticResource SectionTitle}" Text="实时服务日志" VerticalAlignment="Center"/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="LblLogLevel" Style="{StaticResource FieldLabel}" Text="最低级别：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <ComboBox x:Name="CmbLogLevel" Style="{StaticResource InputComboBox}" Width="96" Margin="0,0,8,0"
+                                              SelectionChanged="LogLevel_SelectionChanged">
+                                        <ComboBoxItem Content="DEBUG" Tag="Debug"/>
+                                        <ComboBoxItem Content="INFO" Tag="Info"/>
+                                        <ComboBoxItem Content="WARN" Tag="Warn"/>
+                                        <ComboBoxItem Content="ERROR" Tag="Error"/>
+                                    </ComboBox>
+                                    <Button x:Name="BtnClearLogs" Content="清空日志" Style="{StaticResource SmallButton}" Padding="10,4" Click="ClearLogs_Click"/>
+                                </StackPanel>
                             </DockPanel>
                             <Border Grid.Row="1" Background="{StaticResource LogBg}" BorderBrush="{StaticResource LogBorder}" BorderThickness="1" CornerRadius="9" Padding="1">
-                                <TextBox x:Name="TxtLogs" IsReadOnly="True" TextWrapping="Wrap"
-                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                         Background="Transparent" Foreground="{StaticResource LogForeground}" BorderThickness="0" Padding="10,8"
-                                         FontFamily="Consolas" FontSize="12"/>
+                                <RichTextBox x:Name="TxtLogs" IsReadOnly="True" IsDocumentEnabled="False"
+                                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                             Background="Transparent" Foreground="{StaticResource LogForeground}" BorderThickness="0" Padding="10,8"
+                                             FontFamily="Consolas" FontSize="12">
+                                    <FlowDocument PagePadding="0" FontFamily="Consolas" FontSize="12"/>
+                                </RichTextBox>
                             </Border>
                         </Grid>
                     </Border>

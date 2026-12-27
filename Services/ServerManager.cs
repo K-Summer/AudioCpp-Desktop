@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -13,12 +14,19 @@ namespace AudioCppDesktop.Services;
 public sealed class ServerManager : IDisposable
 {
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(120) };
+    // 复用版本字符串分隔符集合，避免每次探测版本时分配数组（CA1861/CA1870）
+    private static readonly SearchValues<char> VersionSeparators = SearchValues.Create(" \t(");
+    // 缓存缩进序列化选项，避免每次写入配置时重复创建 JsonSerializerOptions（CA1869）
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     // 后台常驻槽位控制器：轮询 /v1/models 并按 TTS/ASR 上限卸载多余模型
     private readonly ModelSlotManager _slotManager;
     private Process? _process;
     private Process? _tempAsrProcess;
     private LocalPortForwarder? _forwarder;
     private int _internalPort;
+    // 当前生效的分类型常驻上限，用于在切换模型前主动释放同类型旧模型
+    private int _maxLoadedTts;
+    private int _maxLoadedAsr;
     private readonly object _lock = new();
 
     // 后端 audio.cpp 仅监听回环内部端口，该端口供桌面端直接调用与健康探测使用
@@ -237,7 +245,7 @@ public sealed class ServerManager : IDisposable
     public static IReadOnlyList<string> GetServerExecutableFileNames()
     {
         return OperatingSystem.IsWindows()
-            ? new[] { "audiocpp_server.exe", "audiocpp_server", "audio.cpp server.exe", "audio.cpp server" }
+            ? ["audiocpp_server.exe", "audiocpp_server", "audio.cpp server.exe", "audio.cpp server"]
             : new[] { "audiocpp_server", "audiocpp_server.exe", "audio.cpp server", "audio.cpp server.exe" };
     }
 
@@ -379,7 +387,7 @@ public sealed class ServerManager : IDisposable
             }
         }
 
-        return roots.Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists).ToList();
+        return [.. roots.Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists)];
     }
 
     /// <summary>
@@ -559,7 +567,7 @@ public sealed class ServerManager : IDisposable
                 if (line.StartsWith("audio.cpp ", StringComparison.OrdinalIgnoreCase))
                 {
                     var version = line["audio.cpp ".Length..].Trim();
-                    var sep = version.IndexOfAny(new[] { ' ', '\t', '(' });
+                    var sep = version.AsSpan().IndexOfAny(VersionSeparators);
                     if (sep > 0) version = version[..sep];
                     return version.TrimStart('v', 'V');
                 }
@@ -721,7 +729,7 @@ public sealed class ServerManager : IDisposable
         }
     }
 
-    public string WriteServerConfig(string portableRoot, string modelsDir, string voiceDir, GuiSettings settings, List<InstalledModelInfo> models, int? listenPort = null)
+    public static string WriteServerConfig(string modelsDir, string voiceDir, GuiSettings settings, List<InstalledModelInfo> models, int? listenPort = null)
     {
         var voiceDirPosix = Path.GetFullPath(voiceDir).Replace('\\', '/');
         Directory.CreateDirectory(voiceDir);
@@ -761,8 +769,8 @@ public sealed class ServerManager : IDisposable
             }).ToList()
         };
 
-        var json = JsonSerializer.Serialize(configObj, new JsonSerializerOptions { WriteIndented = true });
-        // 配置写入桌面端独立目录，保持与运行根目录解耦；portableRoot 仍作为后端工作目录使用
+        var json = JsonSerializer.Serialize(configObj, IndentedJsonOptions);
+        // 配置写入桌面端独立目录，保持与运行根目录解耦
         var configPath = Path.Combine(ResolveRuntimeConfigDir(), "server.json");
         File.WriteAllText(configPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         return configPath;
@@ -788,6 +796,9 @@ public sealed class ServerManager : IDisposable
             return false;
         }
 
+        // 清理上次异常退出遗留的同程序服务进程，避免其继续占用显存/内存导致模型分配失败
+        CleanupStaleServerProcesses(exePath);
+
         var models = ModelCatalog.ScanInstalledModels(modelsDir);
         if (models.Count == 0)
         {
@@ -801,7 +812,7 @@ public sealed class ServerManager : IDisposable
         LocalPortForwarder forwarder;
         try
         {
-            forwarder = new LocalPortForwarder(settings.Port, new IPEndPoint(IPAddress.Loopback, internalPort));
+            forwarder = new LocalPortForwarder(settings.Port, new IPEndPoint(IPAddress.Loopback, internalPort), line => LogReceived?.Invoke(line));
         }
         catch (Exception ex)
         {
@@ -812,7 +823,7 @@ public sealed class ServerManager : IDisposable
         string configPath;
         try
         {
-            configPath = WriteServerConfig(runtimeRoot, modelsDir, voiceDir, settings, models, internalPort);
+            configPath = WriteServerConfig(modelsDir, voiceDir, settings, models, internalPort);
         }
         catch (Exception ex)
         {
@@ -827,10 +838,15 @@ public sealed class ServerManager : IDisposable
             _internalPort = internalPort;
         }
 
+        var ttsLimit = ResolveMaxLoadedTts(settings);
+        var asrLimit = ResolveMaxLoadedAsr(settings);
+        Volatile.Write(ref _maxLoadedTts, ttsLimit);
+        Volatile.Write(ref _maxLoadedAsr, asrLimit);
+
         LogReceived?.Invoke(
             $"[INFO] 已生成配置: {configPath} ({models.Count} 个模型, 后端={settings.Backend.ToUpperInvariant()}, " +
             $"公共端口={settings.Port}（{(forwarder.DualStack ? "IPv4+IPv6 双栈" : "仅 IPv4（系统未启用 IPv6）")}）, 后端内部端口={internalPort}, " +
-            $"TTS上限={ResolveMaxLoadedTts(settings)}, ASR上限={ResolveMaxLoadedAsr(settings)}, 空闲卸载={ResolveIdleUnloadMinutes(settings)}分钟)");
+            $"TTS上限={ttsLimit}, ASR上限={asrLimit}, 空闲卸载={ResolveIdleUnloadMinutes(settings)}分钟)");
 
         // PATH 需包含 exe 实际所在目录，兼容 exe 位于根目录或 bin 子目录的两种运行包
         var binDir = Path.GetDirectoryName(exePath) ?? runtimeRoot;
@@ -852,7 +868,7 @@ public sealed class ServerManager : IDisposable
 
         var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
         proc.OutputDataReceived += (_, e) => { if (e.Data is not null && !IsNoisyTraceLine(e.Data)) LogReceived?.Invoke(e.Data); };
-        proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) LogReceived?.Invoke(e.Data); };
+        proc.ErrorDataReceived += (_, e) => { if (e.Data is not null && !IsNoisyTraceLine(e.Data)) LogReceived?.Invoke(e.Data); };
         proc.Exited += (_, _) =>
         {
             // 服务进程退出后停止槽位轮询与公共端口转发，避免继续访问已关闭的端口
@@ -883,7 +899,7 @@ public sealed class ServerManager : IDisposable
         proc.BeginErrorReadLine();
         // 服务就绪前启动槽位监控；轮询请求失败会自动重试，不阻塞就绪检测
         RunningStateChanged?.Invoke(true);
-        _slotManager.Start(internalPort, ResolveMaxLoadedTts(settings), ResolveMaxLoadedAsr(settings));
+        _slotManager.Start(internalPort, ttsLimit, asrLimit);
 
         // Wait up to 15s for HTTP readiness（直接探测本地内部端口）
         var probeUrl = $"http://127.0.0.1:{internalPort}/v1/models";
@@ -976,29 +992,207 @@ public sealed class ServerManager : IDisposable
         };
         var payloadJson = JsonSerializer.Serialize(payload);
         var url = $"http://127.0.0.1:{port}/v1/audio/speech";
-        LogReceived?.Invoke($"[HTTP->] POST {url} payload={FormatPayloadForLog(payloadJson)}");
-        var sw = Stopwatch.StartNew();
-        using var content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
-        using var resp = await _http.PostAsync(url, content, ct);
-        var status = $"{(int)resp.StatusCode} {resp.ReasonPhrase}";
-        if (!resp.IsSuccessStatusCode)
+        // 切换模型前先按分类型上限卸载同类型旧模型，避免两个 TTS 模型同时驻留导致显存/内存不足
+        await EnsureModelCapacityAsync(port, modelId, ct);
+        for (var attempt = 0; ; attempt++)
         {
-            var errBody = await resp.Content.ReadAsStringAsync(ct);
-            LogReceived?.Invoke($"[HTTP<-] {status} error={FormatPayloadForLog(errBody)} ({sw.ElapsedMilliseconds} ms)");
-            throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}: {errBody}");
+            LogReceived?.Invoke($"[HTTP->] POST {url} payload={FormatPayloadForLog(payloadJson)}");
+            var sw = Stopwatch.StartNew();
+            using var content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+            using var resp = await _http.PostAsync(url, content, ct);
+            var status = $"{(int)resp.StatusCode} {resp.ReasonPhrase}";
+            if (!resp.IsSuccessStatusCode)
+            {
+                var errBody = await resp.Content.ReadAsStringAsync(ct);
+                LogReceived?.Invoke($"[HTTP<-] {status} error={FormatPayloadForLog(errBody)} ({sw.ElapsedMilliseconds} ms)");
+                var isOom = IsOutOfMemoryResponse(errBody);
+                if (isOom && attempt == 0)
+                {
+                    // 首次遇到内存分配失败时尝试卸载其他常驻模型并重试一次
+                    LogReceived?.Invoke(L10n.Get("msg.oom_retry"));
+                    if (await UnloadOtherLoadedModelsAsync(port, modelId, ct))
+                    {
+                        continue;
+                    }
+                }
+                throw new InvalidOperationException(isOom
+                    ? $"HTTP {(int)resp.StatusCode}: {L10n.Format("msg.oom_hint", errBody)}"
+                    : $"HTTP {(int)resp.StatusCode}: {errBody}");
+            }
+            var wavBytes = await resp.Content.ReadAsByteArrayAsync(ct);
+            var contentType = resp.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
+            LogReceived?.Invoke(
+                $"[HTTP<-] {status} contentType={contentType} bytes={wavBytes.Length} ({wavBytes.Length / 1024.0:F1} KB) ({sw.ElapsedMilliseconds} ms)");
+            return wavBytes;
         }
-        var wavBytes = await resp.Content.ReadAsByteArrayAsync(ct);
-        var contentType = resp.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
-        LogReceived?.Invoke(
-            $"[HTTP<-] {status} contentType={contentType} bytes={wavBytes.Length} ({wavBytes.Length / 1024.0:F1} KB) ({sw.ElapsedMilliseconds} ms)");
-        return wavBytes;
     }
+
+    private void CleanupStaleServerProcesses(string exePath)
+    {
+        var fullExe = Path.GetFullPath(exePath);
+        HashSet<int> protectedIds;
+        lock (_lock)
+        {
+            protectedIds = [];
+            if (_process is { HasExited: false }) protectedIds.Add(_process.Id);
+            if (_tempAsrProcess is { HasExited: false }) protectedIds.Add(_tempAsrProcess.Id);
+        }
+
+        foreach (var proc in Process.GetProcessesByName("audiocpp_server"))
+        {
+            using (proc)
+            {
+                try
+                {
+                    if (proc.HasExited || protectedIds.Contains(proc.Id)) continue;
+                    var procPath = proc.MainModule?.FileName;
+                    if (string.IsNullOrWhiteSpace(procPath)) continue;
+                    if (!string.Equals(Path.GetFullPath(procPath), fullExe, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    var pid = proc.Id;
+                    proc.Kill(entireProcessTree: true);
+                    proc.WaitForExit(1500);
+                    LogReceived?.Invoke(L10n.Format("msg.stale_server_killed", pid));
+                }
+                catch
+                {
+                    // 进程可能已退出或无法访问，忽略后继续启动
+                }
+            }
+        }
+    }
+
+    private async Task EnsureModelCapacityAsync(int port, string modelId, CancellationToken ct)
+    {
+        var statuses = await FetchModelStatusesAsync(port, ct);
+        var target = statuses.Find(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
+        if (target is null || target.Loaded) return;
+
+        var limit = IsAsrTask(target.Task)
+            ? Volatile.Read(ref _maxLoadedAsr)
+            : Volatile.Read(ref _maxLoadedTts);
+        if (limit <= 0) return;
+
+        var sameTypeLoaded = statuses
+            .Where(m => m.Loaded
+                && !string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase)
+                && IsSameTaskGroup(m.Task, target.Task))
+            .ToList();
+        if (sameTypeLoaded.Count < limit) return;
+
+        var unloaded = new List<string>();
+        foreach (var victim in sameTypeLoaded)
+        {
+            if (sameTypeLoaded.Count - unloaded.Count < limit) break;
+            if (await UnloadModelAsync(port, victim.Id, ct)) unloaded.Add(victim.Id);
+        }
+        if (unloaded.Count > 0)
+        {
+            LogReceived?.Invoke(L10n.Format("msg.pre_unload", modelId, string.Join(", ", unloaded)));
+        }
+    }
+
+    private async Task<bool> UnloadOtherLoadedModelsAsync(int port, string modelId, CancellationToken ct)
+    {
+        var statuses = await FetchModelStatusesAsync(port, ct);
+        var anyUnloaded = false;
+        foreach (var entry in statuses.Where(m => m.Loaded && !string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (await UnloadModelAsync(port, entry.Id, ct)) anyUnloaded = true;
+        }
+        return anyUnloaded;
+    }
+
+    private async Task<bool> UnloadModelAsync(int port, string modelId, CancellationToken ct)
+    {
+        try
+        {
+            var payload = JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = modelId });
+            var url = $"http://127.0.0.1:{port}/v1/models/unload";
+            LogReceived?.Invoke($"[HTTP->] POST {url} payload={payload}");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var resp = await _http.PostAsync(url, content, timeout.Token);
+            var respBody = (await resp.Content.ReadAsStringAsync(timeout.Token)).Replace("\r", "").Replace("\n", " ");
+            if (respBody.Length > 1000) respBody = respBody[..1000] + "…";
+            if (resp.IsSuccessStatusCode)
+            {
+                LogReceived?.Invoke($"[HTTP<-] {(int)resp.StatusCode} {resp.ReasonPhrase} body={respBody}");
+                return true;
+            }
+            LogReceived?.Invoke($"[HTTP<-] {(int)resp.StatusCode} {resp.ReasonPhrase} error={respBody}");
+            return false;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task<List<ModelStatus>> FetchModelStatusesAsync(int port, CancellationToken ct)
+    {
+        var result = new List<ModelStatus>();
+        try
+        {
+            using var resp = await _http.GetAsync($"http://127.0.0.1:{port}/v1/models", ct);
+            if (!resp.IsSuccessStatusCode) return result;
+            var json = await resp.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            {
+                return result;
+            }
+            foreach (var item in data.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var id = item.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
+                    ? idProp.GetString()
+                    : null;
+                var task = item.TryGetProperty("task", out var taskProp) && taskProp.ValueKind == JsonValueKind.String
+                    ? taskProp.GetString()
+                    : string.Empty;
+                var loaded = item.TryGetProperty("loaded", out var loadedProp) && loadedProp.ValueKind == JsonValueKind.True;
+                if (!string.IsNullOrWhiteSpace(id))
+                {
+                    result.Add(new ModelStatus(id, task ?? string.Empty, loaded));
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // 服务未就绪或响应异常时跳过预检
+        }
+        return result;
+    }
+
+    private static bool IsAsrTask(string task)
+        => task.Trim().Equals("asr", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSameTaskGroup(string left, string right)
+        => IsAsrTask(left) == IsAsrTask(right);
+
+    private static bool IsOutOfMemoryResponse(string body)
+        => body.Contains("bad allocation", StringComparison.OrdinalIgnoreCase)
+        || body.Contains("failed to allocate", StringComparison.OrdinalIgnoreCase)
+        || body.Contains("out of memory", StringComparison.OrdinalIgnoreCase);
+
+    private sealed record ModelStatus(string Id, string Task, bool Loaded);
 
     private static bool IsNoisyTraceLine(string line)
     {
-        // audio.cpp --log 启动时会输出大量 runtime.model.contract_spec TRACE 行，过滤以减少控制台噪声
+        // 过滤 audio.cpp --log 输出的 TRACE 与内部轮询产生的 HTTP 调试噪声，避免日志区被周期性刷屏
         return line.StartsWith("[TRACE ", StringComparison.OrdinalIgnoreCase)
-            || line.Contains("runtime.model.contract_spec", StringComparison.OrdinalIgnoreCase);
+            || line.Contains("runtime.model.contract_spec", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("SERVER_HTTP_DEBUG", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string FormatPayloadForLog(string? body, int maxLength = 2000)
@@ -1098,17 +1292,10 @@ public sealed class ServerManager : IDisposable
         CancellationToken ct = default)
     {
         // 临时 ASR 实例同样解析环境变量/运行根目录，兼容标准 bin 布局与根目录直接放 exe
-        var runtimeRoot = NormalizePortableRoot(portableRoot) ?? ResolveServerRoot(portableRoot);
-        if (runtimeRoot is null)
-        {
-            throw new FileNotFoundException($"未找到 audiocpp_server.exe，请设置环境变量 {EnvRoot} / {EnvServerPath} 或将其放在程序目录中。");
-        }
-        var exePath = ResolveServerExePath(runtimeRoot);
-        if (exePath is null)
-        {
-            throw new FileNotFoundException($"未找到服务程序: {Path.Combine(runtimeRoot, "bin", "audiocpp_server.exe")}");
-        }
-
+        var runtimeRoot = NormalizePortableRoot(portableRoot)
+            ?? ResolveServerRoot(portableRoot)
+            ?? throw new FileNotFoundException($"未找到 audiocpp_server.exe，请设置环境变量 {EnvRoot} / {EnvServerPath} 或将其放在程序目录中。");
+        var exePath = ResolveServerExePath(runtimeRoot) ?? throw new FileNotFoundException($"未找到服务程序: {Path.Combine(runtimeRoot, "bin", "audiocpp_server.exe")}");
         var port = GetFreeLocalPort();
         var voiceDirPosix = Path.GetFullPath(voiceDir).Replace('\\', '/');
         Directory.CreateDirectory(voiceDir);
@@ -1140,7 +1327,7 @@ public sealed class ServerManager : IDisposable
         };
 
         var configPath = Path.Combine(Path.GetTempPath(), $"audiocpp_asr_tmp_{Guid.NewGuid():N}.json");
-        var json = JsonSerializer.Serialize(configObj, new JsonSerializerOptions { WriteIndented = true });
+        var json = JsonSerializer.Serialize(configObj, IndentedJsonOptions);
         File.WriteAllText(configPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
         var binDir = Path.GetDirectoryName(exePath) ?? runtimeRoot;
@@ -1168,7 +1355,7 @@ public sealed class ServerManager : IDisposable
         };
         proc.ErrorDataReceived += (_, e) =>
         {
-            if (e.Data is not null)
+            if (e.Data is not null && !IsNoisyTraceLine(e.Data))
             {
                 lastErrorLine = e.Data;
                 LogReceived?.Invoke($"[ASR-TMP] {e.Data}");
@@ -1230,6 +1417,8 @@ public sealed class ServerManager : IDisposable
 
     public async Task<string> TranscribeWavAsync(int port, string asrModelId, string wavPath, CancellationToken ct = default)
     {
+        // 与语音合成一致：识别前按 ASR 常驻上限预卸载同类型旧模型
+        await EnsureModelCapacityAsync(port, asrModelId, ct);
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(asrModelId), "model");
         var bytes = await File.ReadAllBytesAsync(wavPath, ct);
@@ -1248,7 +1437,9 @@ public sealed class ServerManager : IDisposable
         if (!resp.IsSuccessStatusCode)
         {
             LogReceived?.Invoke($"[HTTP<-] {status} error={FormatPayloadForLog(body)} ({sw.ElapsedMilliseconds} ms)");
-            throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}: {body}");
+            throw new InvalidOperationException(IsOutOfMemoryResponse(body)
+                ? $"HTTP {(int)resp.StatusCode}: {L10n.Format("msg.oom_hint", body)}"
+                : $"HTTP {(int)resp.StatusCode}: {body}");
         }
         LogReceived?.Invoke($"[HTTP<-] {status} body={FormatPayloadForLog(body)} ({sw.ElapsedMilliseconds} ms)");
 

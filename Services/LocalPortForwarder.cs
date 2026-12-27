@@ -13,6 +13,7 @@ public sealed class LocalPortForwarder : IDisposable
 {
     private readonly Socket _listener;
     private readonly IPEndPoint _target;
+    private readonly Action<string>? _log;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<Socket, byte> _sockets = new();
     private readonly Task _acceptTask;
@@ -21,9 +22,10 @@ public sealed class LocalPortForwarder : IDisposable
     public int Port { get; }
     public bool DualStack { get; }
 
-    public LocalPortForwarder(int port, IPEndPoint target)
+    public LocalPortForwarder(int port, IPEndPoint target, Action<string>? log = null)
     {
         _target = target;
+        _log = log;
         _listener = CreateListener(port, out var dualStack);
         DualStack = dualStack;
         try
@@ -96,8 +98,34 @@ public sealed class LocalPortForwarder : IDisposable
                 continue;
             }
 
+            LogConnection(client);
             _ = HandleClientAsync(client, ct);
         }
+    }
+
+    private void LogConnection(Socket client)
+    {
+        if (_log is null) return;
+        try
+        {
+            // 记录传入连接的来源客户端地址、被连接的服务监听地址以及转发目标地址
+            _log($"[NET] 新连接: 客户端 {FormatEndpoint(client.RemoteEndPoint)} -> 被连接地址 {FormatEndpoint(client.LocalEndPoint)} -> 转发目标 {FormatEndpoint(_target)}");
+        }
+        catch
+        {
+            // 获取端点信息失败时不影响连接转发
+        }
+    }
+
+    private static string FormatEndpoint(EndPoint? endpoint)
+    {
+        if (endpoint is not IPEndPoint ip) return endpoint?.ToString() ?? "未知";
+        var address = ip.Address;
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+        return $"{address}:{ip.Port}";
     }
 
     private async Task HandleClientAsync(Socket client, CancellationToken ct)
