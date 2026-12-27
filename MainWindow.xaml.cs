@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -5,6 +6,7 @@ using System.IO;
 using System.Media;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -46,6 +48,10 @@ public partial class MainWindow : Window
     private bool _isTranscribing;
     private bool _initializing = true;
     private string _lastDefaultTestText = string.Empty;
+    // 快捷试听按钮阶段：空闲（合成试听）→ 自动启动服务中 → 合成中 → 试听中（音频就绪并播放）
+    private TestSpeakState _testSpeakState = TestSpeakState.Idle;
+    // 正在进行的服务启动任务，供快捷试听等服务未启动时等待并复用
+    private Task<bool>? _serverStartTask;
     private string? _detectedBackendVersion;
     private string _loggedModelSignature = string.Empty;
     // 三个标签栏各自持有独立视图，保证排序和筛选互不影响
@@ -254,7 +260,7 @@ public partial class MainWindow : Window
             TxtTestInput.Text = newDefaultTest;
         }
         _lastDefaultTestText = newDefaultTest;
-        BtnTestSpeak.Content = L10n.Get("test.speak");
+        UpdateTestSpeakButton();
 
         LblLiveLogs.Text = L10n.Get("logs.title");
         BtnClearLogs.Content = L10n.Get("logs.clear");
@@ -1306,12 +1312,49 @@ public partial class MainWindow : Window
 
     private async void StartServer_Click(object sender, RoutedEventArgs e)
     {
+        await StartServerWithUiAsync(showFailureDialog: true);
+    }
+
+    // 统一的启动流程：更新启动中状态并调用后端启动，返回是否已成功启动
+    private async Task<bool> StartServerWithUiAsync(bool showFailureDialog)
+    {
+        if (_server.IsRunning)
+        {
+            UpdateRunningUi(true);
+            return true;
+        }
+        // 启动进行中（如启动服务与快捷试听同时触发）时复用同一个启动任务，避免重复拉起进程
+        if (_serverStartTask is { IsCompleted: false } existing)
+        {
+            return await existing;
+        }
+
+        var task = StartServerCoreAsync(showFailureDialog);
+        _serverStartTask = task;
+        try
+        {
+            return await task;
+        }
+        finally
+        {
+            if (ReferenceEquals(_serverStartTask, task))
+            {
+                _serverStartTask = null;
+            }
+        }
+    }
+
+    private async Task<bool> StartServerCoreAsync(bool showFailureDialog)
+    {
         ReadSettingsFromUi();
         var serverRoot = ActiveServerRoot;
         if (serverRoot is null)
         {
-            System.Windows.MessageBox.Show(L10n.Get("msg.server_not_found_body"), L10n.Get("msg.notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            if (showFailureDialog)
+            {
+                System.Windows.MessageBox.Show(L10n.Get("msg.server_not_found_body"), L10n.Get("msg.notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            return false;
         }
 
         BtnStart.IsEnabled = false;
@@ -1322,12 +1365,27 @@ public partial class MainWindow : Window
         StatusBadge.Background = (System.Windows.Media.Brush)FindResource("AccentAmberSoft");
         StatusBadge.BorderBrush = (System.Windows.Media.Brush)FindResource("AccentAmberBorder");
 
-        var ok = await _server.StartAsync(serverRoot, ActiveModelsDir, ActiveVoiceDir, _settings);
-        UpdateRunningUi(_server.IsRunning);
-        if (!ok && !_server.IsRunning)
+        bool ok;
+        try
         {
-            System.Windows.MessageBox.Show(L10n.Get("msg.start_failed_body"), L10n.Get("msg.start_failed_title"), MessageBoxButton.OK, MessageBoxImage.Error);
+            ok = await _server.StartAsync(serverRoot, ActiveModelsDir, ActiveVoiceDir, _settings);
         }
+        catch (Exception ex)
+        {
+            AppendLog($"[ERROR] 服务启动异常: {ex.Message}");
+            ok = false;
+        }
+        var running = _server.IsRunning;
+        UpdateRunningUi(running);
+        if (!ok || !running)
+        {
+            if (showFailureDialog)
+            {
+                System.Windows.MessageBox.Show(L10n.Get("msg.start_failed_body"), L10n.Get("msg.start_failed_title"), MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            return false;
+        }
+        return true;
     }
 
     private void StopServer_Click(object sender, RoutedEventArgs e) => _server.Stop();
@@ -1380,11 +1438,6 @@ public partial class MainWindow : Window
 
     private async void TestSpeak_Click(object sender, RoutedEventArgs e)
     {
-        if (!_server.IsRunning)
-        {
-            System.Windows.MessageBox.Show(L10n.Get("msg.start_server_first"), L10n.Get("msg.server_stopped_title"), MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
         var modelId = CmbTestModel.SelectedItem as string;
         var voice = CmbTestVoice.SelectedItem as string ?? "default";
         var text = TxtTestInput.Text.Trim();
@@ -1395,17 +1448,54 @@ public partial class MainWindow : Window
         }
 
         BtnTestSpeak.IsEnabled = false;
-        BtnTestSpeak.Content = L10n.Get("test.synthesizing");
+        LblTestRtf.Visibility = Visibility.Collapsed;
         try
         {
+            if (!_server.IsRunning)
+            {
+                // 服务尚未启动时自动走启动流程，启动成功后再继续合成试听
+                _testSpeakState = TestSpeakState.StartingServer;
+                UpdateTestSpeakButton();
+                AppendLog(L10n.Get("msg.test_auto_start"));
+                if (!await StartServerWithUiAsync(showFailureDialog: true))
+                {
+                    AppendLog(L10n.Get("msg.test_auto_start_failed"));
+                    return;
+                }
+                AppendLog(L10n.Get("msg.test_auto_start_ok"));
+            }
+
+            _testSpeakState = TestSpeakState.Synthesizing;
+            UpdateTestSpeakButton();
             AppendLog($"[TEST] model={modelId}, voice={voice}");
             // 后端仅监听内部端口，桌面端调用时直接使用该端口（外部客户端访问公共双栈端口）
             var serverPort = _server.ActiveInternalPort > 0 ? _server.ActiveInternalPort : _settings.Port;
+            var sw = Stopwatch.StartNew();
             var wavBytes = await _server.SynthesizeTestWavAsync(serverPort, modelId, voice, text);
-            AppendLog($"[TEST] OK ({wavBytes.Length / 1024.0:F1} KB)");
-            using var ms = new MemoryStream(wavBytes);
-            using var player = new SoundPlayer(ms);
-            player.PlaySync();
+            // 音频数据已就绪，立即切换为“试听中”，再更新 RTF 并开始播放
+            _testSpeakState = TestSpeakState.Playing;
+            UpdateTestSpeakButton();
+            sw.Stop();
+            var elapsedSeconds = sw.Elapsed.TotalSeconds;
+            if (TryGetWavDurationSeconds(wavBytes, out var audioSeconds) && audioSeconds > 0)
+            {
+                var rtf = elapsedSeconds / audioSeconds;
+                AppendLog($"[TEST] OK ({wavBytes.Length / 1024.0:F1} KB) 音频={audioSeconds:F2}s 耗时={elapsedSeconds:F2}s RTF={rtf:F2}");
+                LblTestRtf.Text = L10n.Format("test.rtf", rtf);
+                LblTestRtf.ToolTip = L10n.Format("test.rtf_tooltip", audioSeconds, elapsedSeconds);
+                LblTestRtf.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                AppendLog($"[TEST] OK ({wavBytes.Length / 1024.0:F1} KB) 耗时={elapsedSeconds:F2}s");
+            }
+            // 播放在后台线程进行，UI 线程保持响应并立即显示“试听中”和 RTF
+            await Task.Run(() =>
+            {
+                using var ms = new MemoryStream(wavBytes);
+                using var player = new SoundPlayer(ms);
+                player.PlaySync();
+            });
         }
         catch (Exception ex)
         {
@@ -1414,9 +1504,76 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _testSpeakState = TestSpeakState.Idle;
+            UpdateTestSpeakButton();
             BtnTestSpeak.IsEnabled = true;
-            BtnTestSpeak.Content = L10n.Get("test.speak");
         }
+    }
+
+    private enum TestSpeakState
+    {
+        Idle,
+        StartingServer,
+        Synthesizing,
+        Playing
+    }
+
+    private void UpdateTestSpeakButton()
+    {
+        BtnTestSpeak.Content = _testSpeakState switch
+        {
+            TestSpeakState.StartingServer => L10n.Get("test.starting_server"),
+            TestSpeakState.Synthesizing => L10n.Get("test.synthesizing"),
+            TestSpeakState.Playing => L10n.Get("test.playing"),
+            _ => L10n.Get("test.speak")
+        };
+    }
+
+    private static bool TryGetWavDurationSeconds(byte[] wavData, out double seconds)
+    {
+        seconds = 0;
+        if (wavData.Length < 12
+            || wavData[0] != 'R' || wavData[1] != 'I' || wavData[2] != 'F' || wavData[3] != 'F'
+            || wavData[8] != 'W' || wavData[9] != 'A' || wavData[10] != 'V' || wavData[11] != 'E')
+        {
+            return false;
+        }
+
+        var pos = 12;
+        var byteRate = 0;
+        while (pos + 8 <= wavData.Length)
+        {
+            var chunkId = Encoding.ASCII.GetString(wavData, pos, 4);
+            var chunkSize = BinaryPrimitives.ReadUInt32LittleEndian(wavData.AsSpan(pos + 4, 4));
+            var dataStart = pos + 8;
+            if (chunkId == "fmt " && chunkSize >= 16 && dataStart + 16 <= wavData.Length)
+            {
+                var sampleRate = BinaryPrimitives.ReadUInt32LittleEndian(wavData.AsSpan(dataStart + 4, 4));
+                byteRate = (int)BinaryPrimitives.ReadUInt32LittleEndian(wavData.AsSpan(dataStart + 8, 4));
+                if (byteRate <= 0)
+                {
+                    var blockAlign = BinaryPrimitives.ReadUInt16LittleEndian(wavData.AsSpan(dataStart + 12, 2));
+                    byteRate = (int)(sampleRate * blockAlign);
+                }
+            }
+            else if (chunkId == "data")
+            {
+                if (byteRate <= 0) return false;
+                long dataSize = chunkSize;
+                if (dataSize == 0 || dataSize == uint.MaxValue || dataStart + dataSize > wavData.Length)
+                {
+                    dataSize = wavData.Length - dataStart;
+                }
+                if (dataSize <= 0) return false;
+                seconds = dataSize / (double)byteRate;
+                return true;
+            }
+
+            var advance = (long)chunkSize + (chunkSize & 1);
+            if (advance <= 0 || dataStart + advance > wavData.Length) break;
+            pos = (int)(dataStart + advance);
+        }
+        return false;
     }
 
     private async void ModelAction_Click(object sender, RoutedEventArgs e)
