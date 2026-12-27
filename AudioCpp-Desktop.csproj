@@ -5,6 +5,8 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- LibraryImport 源生成器生成的 P/Invoke 代码需要使用 unsafe 上下文 -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>AudioCpp-Desktop</AssemblyName>
@@ -21,6 +23,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- 明确 WPF XAML 标记编译项，确保 IDE 与命令行都能生成 InitializeComponent 与命名控件字段 -->
+    <ApplicationDefinition Update="App.xaml" Generator="MSBuild:Compile" SubType="Designer" />
+    <Page Update="MainWindow.xaml" Generator="MSBuild:Compile" SubType="Form" />
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\app_icon.png" />
     <EmbeddedResource Include="locales\*.json" />
