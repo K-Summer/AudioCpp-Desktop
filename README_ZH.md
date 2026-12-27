@@ -17,7 +17,7 @@
 ## 核心特性
 
 - **一键启停与系统托盘**
-  - 图形化切换 CUDA 显卡加速 / CPU 兼容模式，自定义监听端口与最大常驻模型数（建议设为 `1`，切换大模型时自动释放显存），关闭窗口可最小化到系统托盘后台运行，退出时自动终止服务进程。
+  - 图形化切换 CUDA 显卡加速 / CPU 兼容模式，自定义监听端口与最大常驻模型数（建议设为 `1`，切换大模型时自动释放显存），支持一键切换「跨语种克隆模式（去口音）」适配 `Qwen3-TTS` 与 `CosyVoice 3`，关闭窗口可最小化到系统托盘后台运行，退出时自动终止服务进程。
 - **标准 OpenAI 兼容 API**
   - 提供 `/v1/audio/speech`、`/v1/audio/voices`、`/v1/audio/transcriptions` 接口，自动识别局域网 IP 并支持一键复制地址与模型 ID——可直接接入 **Open WebUI**、**SillyTavern**、**开源阅读（Legado）**、**CloneTTS** 等任意 OpenAI TTS 客户端。
 - **双源 GGUF 模型可视化下载管理**
@@ -34,8 +34,8 @@
 
 前往 [GitHub Releases](https://github.com/sipeter/AudioCpp-Desktop/releases) 页面下载：
 
-- **`AudioCpp-Desktop-AllInOne-v0.1.0-win-x64-cuda12.7z`**（约 579 MB，推荐）：开箱即用一键整合包，内置 `AudioCpp-Desktop.exe`、`locales/`、`audio.cpp v0.9.6` 以及精简 CUDA 12 / CPU 运行库（无需安装 Python、.NET 运行库或 CUDA Toolkit）。
-- **`AudioCpp-Desktop-v0.1.0-win-x64.zip`**（约 63 MB）：仅包含零依赖桌面控制台 EXE 与语言包（适合已有 `audio.cpp` 运行程序的用户）。
+- **`AudioCpp-Desktop-AllInOne-v0.1.3-win-x64-cuda12.7z`**（推荐）：开箱即用一键整合包，内置 `AudioCpp-Desktop.exe`、`locales/`、`audio.cpp v0.9.9` 以及精简 CUDA 12 / CPU 运行库（无需安装 Python、.NET 运行库或 CUDA Toolkit）。
+- **`AudioCpp-Desktop-v0.1.3-win-x64.zip`**：仅包含零依赖桌面控制台 EXE 与语言包（适合已有 `audio.cpp` 运行程序的用户）。
 
 ## 本地编译
 

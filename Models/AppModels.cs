@@ -14,6 +14,7 @@ public sealed class GuiSettings
     public int MaxLoadedModels { get; set; } = 1;
     public int Threads { get; set; } = 4;
     public string DownloadSource { get; set; } = "modelscope";
+    public bool CrossLingualMode { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public string Language { get; set; } = string.Empty;
 }

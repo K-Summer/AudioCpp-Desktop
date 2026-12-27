@@ -95,7 +95,8 @@
                                         <RowDefinition Height="34"/>
                                         <RowDefinition Height="34"/>
                                         <RowDefinition Height="34"/>
-                                        <RowDefinition Height="30"/>
+                                        <RowDefinition Height="28"/>
+                                        <RowDefinition Height="28"/>
                                     </Grid.RowDefinitions>
 
                                     <TextBlock x:Name="LblBackend" Grid.Row="0" Grid.Column="0" Text="推理后端：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
@@ -113,7 +114,10 @@
                                         <TextBlock x:Name="LblMaxModelsHint" Text="（建议 1，切换大模型自动释放显存）" FontSize="11.5" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                     </StackPanel>
 
-                                    <CheckBox x:Name="ChkMinimizeToTray" Grid.Row="3" Grid.ColumnSpan="2" Content="关闭窗口时最小化到系统托盘（服务继续在后台运行）"
+                                    <CheckBox x:Name="ChkCrossLingual" Grid.Row="3" Grid.ColumnSpan="2" Content="跨语种克隆模式（去口音，支持 Qwen3 / CosyVoice 3）"
+                                              IsChecked="False" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" Click="SettingsInput_Changed"/>
+
+                                    <CheckBox x:Name="ChkMinimizeToTray" Grid.Row="4" Grid.ColumnSpan="2" Content="关闭窗口时最小化到系统托盘（服务继续在后台运行）"
                                               IsChecked="True" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" Click="SettingsInput_Changed"/>
                                 </Grid>
                             </StackPanel>
@@ -330,7 +334,7 @@
                                             <TextBlock Text="Apache-2.0" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentGreen}" FontFamily="Consolas"/>
                                         </Border>
                                         <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="9,2" Margin="6,0,0,0" VerticalAlignment="Center">
-                                            <TextBlock Text="audio.cpp v0.9.6" FontSize="11.5" Foreground="{StaticResource TextSecondary}" FontFamily="Consolas"/>
+                                            <TextBlock Text="audio.cpp v0.9.9" FontSize="11.5" Foreground="{StaticResource TextSecondary}" FontFamily="Consolas"/>
                                         </Border>
                                     </StackPanel>
                                     <TextBlock x:Name="AboutDesc" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource TextSecondary}" LineHeight="21" Margin="0,8,0,0" Text=""/>

@@ -145,6 +145,8 @@ public partial class MainWindow : Window
         LblPort.Text = L10n.Get("server.port");
         LblMaxModels.Text = L10n.Get("server.max_models");
         LblMaxModelsHint.Text = L10n.Get("server.max_models_hint");
+        ChkCrossLingual.Content = L10n.Get("server.cross_lingual");
+        ChkCrossLingual.ToolTip = L10n.Get("server.cross_lingual_tip");
         ChkMinimizeToTray.Content = L10n.Get("server.minimize_tray");
 
         LblPhoneConnect.Text = L10n.Get("api.title");
@@ -303,6 +305,7 @@ public partial class MainWindow : Window
         CmbDownloadSource.SelectedIndex = string.Equals(_settings.DownloadSource, "huggingface", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         TxtPort.Text = _settings.Port.ToString();
         TxtMaxModels.Text = _settings.MaxLoadedModels.ToString();
+        ChkCrossLingual.IsChecked = _settings.CrossLingualMode;
         ChkMinimizeToTray.IsChecked = _settings.MinimizeToTrayOnClose;
         UpdateLanUrlBox();
     }
@@ -314,9 +317,15 @@ public partial class MainWindow : Window
         if (CmbDownloadSource.SelectedItem is ComboBoxItem di && di.Tag is string dl) _settings.DownloadSource = dl;
         if (int.TryParse(TxtPort.Text.Trim(), out var port) && port is >= 1024 and <= 65535) _settings.Port = port;
         if (int.TryParse(TxtMaxModels.Text.Trim(), out var maxM) && maxM is >= 1 and <= 8) _settings.MaxLoadedModels = maxM;
+        var prevCrossLingual = _settings.CrossLingualMode;
+        _settings.CrossLingualMode = ChkCrossLingual.IsChecked == true;
         _settings.MinimizeToTrayOnClose = ChkMinimizeToTray.IsChecked == true;
         UpdateLanUrlBox();
         SaveSettings();
+        if (prevCrossLingual != _settings.CrossLingualMode && _server.IsRunning)
+        {
+            AppendLog(L10n.Get("msg.restart_for_cross_lingual"));
+        }
     }
 
     private void UpdateLanUrlBox()

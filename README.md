@@ -17,7 +17,7 @@
 ## Features
 
 - **One-Click Server Control & System Tray**
-  - Switch between CUDA GPU acceleration and CPU mode, configure listen port and `max_loaded_models` (recommended `1` to auto-free VRAM on model switch), minimize to system tray, and cleanly terminate the server on exit.
+  - Switch between CUDA GPU acceleration and CPU mode, configure listen port and `max_loaded_models` (recommended `1` to auto-free VRAM on model switch), toggle Cross-Lingual Clone Mode for `Qwen3-TTS` and `CosyVoice 3`, minimize to system tray, and cleanly terminate the server on exit.
 - **Standard OpenAI-Compatible API**
   - Exposes `/v1/audio/speech`, `/v1/audio/voices`, and `/v1/audio/transcriptions` with one-click LAN URL and Model ID copy — works out of the box with **Open WebUI**, **SillyTavern**, **Legado**, **CloneTTS**, and any OpenAI TTS client.
 - **Visual Dual-Source GGUF Model Manager**
@@ -33,8 +33,8 @@
 
 Go to [GitHub Releases](https://github.com/sipeter/AudioCpp-Desktop/releases):
 
-- **`AudioCpp-Desktop-AllInOne-v0.1.0-win-x64-cuda12.7z`** (~579 MB, Recommended): Ready-to-run Windows x64 bundle including `AudioCpp-Desktop.exe`, `locales/`, `audio.cpp v0.9.6`, and minimal CUDA 12 / CPU runtime (no Python, .NET, or CUDA Toolkit installation required).
-- **`AudioCpp-Desktop-v0.1.0-win-x64.zip`** (~63 MB): Standalone zero-dependency Windows GUI + `locales/` only (for users who already have `audio.cpp` binaries).
+- **`AudioCpp-Desktop-AllInOne-v0.1.3-win-x64-cuda12.7z`** (Recommended): Ready-to-run Windows x64 bundle including `AudioCpp-Desktop.exe`, `locales/`, `audio.cpp v0.9.9`, and minimal CUDA 12 / CPU runtime (no Python, .NET, or CUDA Toolkit installation required).
+- **`AudioCpp-Desktop-v0.1.3-win-x64.zip`**: Standalone zero-dependency Windows GUI + `locales/` only (for users who already have `audio.cpp` binaries).
 
 ## Build from Source
 

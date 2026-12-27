@@ -126,6 +126,25 @@ public sealed class ServerManager : IDisposable
         return "127.0.0.1";
     }
 
+    private static Dictionary<string, object> BuildEffectiveRequestOptions(InstalledModelInfo model, GuiSettings settings)
+    {
+        var opts = new Dictionary<string, object>(model.DefaultRequestOptions);
+        if (settings.CrossLingualMode)
+        {
+            if (string.Equals(model.Family, "qwen3_tts", StringComparison.OrdinalIgnoreCase)
+                && (string.Equals(model.Id, "qwen3-clone", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(model.Id, "qwen3-1.7b", StringComparison.OrdinalIgnoreCase)))
+            {
+                opts["x_vector_only_mode"] = true;
+            }
+            else if (string.Equals(model.Family, "cosyvoice3", StringComparison.OrdinalIgnoreCase))
+            {
+                opts["template_name"] = "cross_lingual";
+            }
+        }
+        return opts;
+    }
+
     public string WriteServerConfig(string portableRoot, string modelsDir, string voiceDir, GuiSettings settings, List<InstalledModelInfo> models)
     {
         var voiceDirPosix = Path.GetFullPath(voiceDir).Replace('\\', '/');
@@ -151,7 +170,7 @@ public sealed class ServerManager : IDisposable
                 ["path"] = Path.GetFullPath(m.FullPath).Replace('\\', '/'),
                 ["task"] = m.Task,
                 ["mode"] = "offline",
-                ["default_request_options"] = m.DefaultRequestOptions
+                ["default_request_options"] = BuildEffectiveRequestOptions(m, settings)
             }).ToList()
         };
 
@@ -180,7 +199,8 @@ public sealed class ServerManager : IDisposable
         }
 
         var configPath = WriteServerConfig(portableRoot, modelsDir, voiceDir, settings, models);
-        LogReceived?.Invoke($"[INFO] 已生成配置: {configPath} ({models.Count} 个模型, 后端={settings.Backend.ToUpperInvariant()}, 端口={settings.Port})");
+        var crossTag = settings.CrossLingualMode ? ", 跨语种模式=开启" : string.Empty;
+        LogReceived?.Invoke($"[INFO] 已生成配置: {configPath} ({models.Count} 个模型, 后端={settings.Backend.ToUpperInvariant()}, 端口={settings.Port}{crossTag})");
 
         var binDir = Path.Combine(portableRoot, "bin");
         var psi = new ProcessStartInfo
