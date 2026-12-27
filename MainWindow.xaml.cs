@@ -331,6 +331,7 @@ public partial class MainWindow : Window
     {
         var rootValid = ServerManager.IsValidPortableRoot(_settings.PortableRootDir);
         RootPathText.Text = rootValid ? _settings.PortableRootDir : L10n.Get("msg.root_not_found");
+        RootPathText.ToolTip = RootPathText.Text;
         RootPathText.Foreground = rootValid
             ? (System.Windows.Media.Brush)FindResource("TextPrimary")
             : (System.Windows.Media.Brush)FindResource("AccentRed");

@@ -22,7 +22,7 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Orientation="Vertical">
+                <StackPanel Orientation="Vertical" Margin="0,0,12,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock x:Name="TxtAppTitle" Text="AudioCpp 桌面端" FontSize="19" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
                         <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center">
@@ -32,12 +32,18 @@
                             <TextBlock x:Name="StatusText" Text="已停止" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentRed}"/>
                         </Border>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0" VerticalAlignment="Center">
-                        <TextBlock x:Name="LblRootDir" Text="运行目录：" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="RootPathText" Text="" FontSize="12" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="460"/>
-                        <Button x:Name="BtnBrowseRoot" Content="选择目录..." Style="{StaticResource SecondaryButton}" Padding="8,3" Margin="8,0,0,0" FontSize="12" Click="BrowseRoot_Click"/>
-                        <Button x:Name="BtnRefreshHeader" Content="刷新" Style="{StaticResource SecondaryButton}" Padding="8,3" Margin="6,0,0,0" FontSize="12" Click="RefreshAll_Click"/>
-                    </StackPanel>
+                    <Grid Margin="0,6,0,0" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="LblRootDir" Grid.Column="0" Text="运行目录：" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="RootPathText" Grid.Column="1" Text="" FontSize="12" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="BtnBrowseRoot" Grid.Column="2" Content="选择目录..." Style="{StaticResource SecondaryButton}" Padding="8,3" Margin="8,0,0,0" FontSize="12" Click="BrowseRoot_Click"/>
+                        <Button x:Name="BtnRefreshHeader" Grid.Column="3" Content="刷新" Style="{StaticResource SecondaryButton}" Padding="8,3" Margin="6,0,0,0" FontSize="12" Click="RefreshAll_Click"/>
+                    </Grid>
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">

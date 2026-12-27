@@ -95,7 +95,7 @@
   "tray.exit": "Stop Server & Exit",
   "tray.minimized_tip": "Minimized to system tray. Double-click the tray icon to restore.",
   "msg.ready": "[INFO] AudioCpp Desktop is ready.",
-  "msg.root_not_found": "bin\\audiocpp_server.exe not found. Click 'Browse...' to select the audio.cpp runtime folder.",
+  "msg.root_not_found": "bin\\audiocpp_server.exe not found — extract AllInOne or click 'Browse...'",
   "msg.select_root_first": "Please select a valid audio.cpp runtime folder first.",
   "msg.browse_root": "Select the audio.cpp runtime folder (containing bin\\audiocpp_server.exe)",
   "msg.invalid_root": "bin\\audiocpp_server.exe was not found in the selected folder.",

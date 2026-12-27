@@ -95,7 +95,7 @@
   "tray.exit": "停止服务并退出",
   "tray.minimized_tip": "已最小化到系统托盘，双击图标可重新打开。",
   "msg.ready": "[INFO] AudioCpp 桌面端已就绪。",
-  "msg.root_not_found": "未找到 bin\\audiocpp_server.exe，请点击右侧「选择目录...」指定 audio.cpp 运行目录",
+  "msg.root_not_found": "未找到 bin\\audiocpp_server.exe，请下载 AllInOne 整合包或点击「选择目录...」",
   "msg.select_root_first": "请先选择有效的 audio.cpp 运行目录。",
   "msg.browse_root": "请选择包含 bin\\audiocpp_server.exe 的运行目录",
   "msg.invalid_root": "所选目录中未找到 bin\\audiocpp_server.exe，请重新选择正确的运行目录。",
