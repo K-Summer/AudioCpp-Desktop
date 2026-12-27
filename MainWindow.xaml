@@ -1,7 +1,6 @@
 <Window x:Class="AudioCppDesktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:controls="clr-namespace:AudioCppDesktop.Controls"
         Title="AudioCpp Desktop"
         Icon="Assets/app.ico"
         Height="780" Width="1140"
@@ -95,12 +94,12 @@
         <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0">
             <!-- Tab 1: Server & Connection -->
             <TabItem x:Name="TabServer" Header="服务与手机连接">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
                 <Grid Margin="0,10,0,0">
+                    <!-- 参考原仓库布局：上方两张卡片固定高度，日志卡片占用剩余空白区域（* 行），高度随窗口实时变化 -->
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
                     <!-- Row 0: Settings + Phone Connect -->
@@ -236,27 +235,27 @@
                         </Grid>
                     </Border>
 
-                    <!-- Row 2: Live Logs（高度由 AdaptiveLogView 根据日志内容自适应） -->
+                    <!-- Row 2: Live Logs（日志卡片填充剩余空白区域，高度上限随窗口大小自适应） -->
                     <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="16,12">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
                             <DockPanel Grid.Row="0" Margin="0,0,0,10">
                                 <TextBlock x:Name="LblLiveLogs" Style="{StaticResource SectionTitle}" Text="实时服务日志" VerticalAlignment="Center"/>
                                 <Button x:Name="BtnClearLogs" DockPanel.Dock="Right" HorizontalAlignment="Right" Content="清空日志" Style="{StaticResource SmallButton}" Padding="10,4" Click="ClearLogs_Click"/>
                             </DockPanel>
                             <Border Grid.Row="1" Background="{StaticResource LogBg}" BorderBrush="{StaticResource LogBorder}" BorderThickness="1" CornerRadius="9" Padding="1">
-                                <controls:AdaptiveLogView x:Name="TxtLogs" IsReadOnly="True"
-                                                          MinAutoHeight="72" MaxAutoHeight="260" SmoothDurationMs="160"
-                                                          Background="Transparent" Foreground="{StaticResource LogForeground}" BorderThickness="0" Padding="10,8"
-                                                          FontFamily="Consolas" FontSize="12"/>
+                                <TextBox x:Name="TxtLogs" IsReadOnly="True" TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                         IsVisibleChanged="TxtLogs_IsVisibleChanged"
+                                         Background="Transparent" Foreground="{StaticResource LogForeground}" BorderThickness="0" Padding="10,8"
+                                         FontFamily="Consolas" FontSize="12"/>
                             </Border>
                         </Grid>
                     </Border>
                 </Grid>
-                </ScrollViewer>
             </TabItem>
 
             <!-- Tab 2: Model Manager -->

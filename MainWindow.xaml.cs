@@ -67,6 +67,7 @@ public partial class MainWindow : Window
         Interval = TimeSpan.FromMilliseconds(180)
     };
     private bool _touchCursorHidden;
+    private bool _logScrollPending;
 
     public MainWindow()
     {
@@ -1116,7 +1117,28 @@ public partial class MainWindow : Window
         {
             TxtLogs.Text = TxtLogs.Text[^40_000..];
         }
+        ScrollLogsToEnd();
+    }
+
+    private void ScrollLogsToEnd()
+    {
         TxtLogs.ScrollToEnd();
+        // 追加文本后布局尚未完成时直接滚动可能停留在旧末尾，延后一帧再滚一次保证始终显示最新日志
+        if (_logScrollPending) return;
+        _logScrollPending = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            _logScrollPending = false;
+            TxtLogs.ScrollToEnd();
+        }));
+    }
+
+    private void TxtLogs_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (TxtLogs.IsVisible)
+        {
+            ScrollLogsToEnd();
+        }
     }
 
     private void SettingsInput_Changed(object sender, RoutedEventArgs e)
