@@ -9,9 +9,9 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>AudioCpp-Desktop</AssemblyName>
     <RootNamespace>AudioCppDesktop</RootNamespace>
-    <Version>0.1.1</Version>
-    <FileVersion>0.1.1.0</FileVersion>
-    <AssemblyVersion>0.1.1.0</AssemblyVersion>
+    <Version>0.1.2</Version>
+    <FileVersion>0.1.2.0</FileVersion>
+    <AssemblyVersion>0.1.2.0</AssemblyVersion>
     <Company>ziansoft</Company>
     <Product>AudioCpp Desktop</Product>
     <Description>Open-source Windows native WPF desktop console for audio.cpp local TTS server</Description>

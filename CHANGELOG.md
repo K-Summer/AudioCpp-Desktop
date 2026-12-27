@@ -2,6 +2,14 @@
 
 [简体中文介绍](README_ZH.md) · [English overview](README.md)
 
+## 0.1.2
+
+- 修复顶部栏在路径较长或缺失推理引擎提示时，「选择目录...」和「刷新」按钮被挤出可视区的问题，并补充悬停完整路径提示。
+- 优化未找到 `bin\audiocpp_server.exe` 时的引导提示，明确指引首次用户下载 AllInOne 整合包或手动指定运行目录。
+
+- Fixed an issue where the "Browse..." and "Refresh" buttons in the header bar could be clipped off-screen when displaying long paths or missing-engine messages, and added a full-text tooltip.
+- Clarified the missing `bin\audiocpp_server.exe` prompt to guide first-time users to extract the AllInOne package or select the runtime folder.
+
 ## 0.1.1
 
 - 修复 `Qwen3-ASR 0.6B` 被误识别为 `qwen3-clone` 导致 ASR 列表不显示及服务启动报 `duplicate server model id` 错误的问题，并增加模型 ID 去重保护。
