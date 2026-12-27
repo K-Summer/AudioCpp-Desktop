@@ -151,6 +151,7 @@
   "msg.test_auto_start": "[INFO] 服务尚未启动，正在自动启动服务后继续合成试听...",
   "msg.test_auto_start_ok": "[INFO] 服务已启动，继续执行合成试听。",
   "msg.test_auto_start_failed": "[ERROR] 服务启动失败，已取消本次合成试听；请查看实时服务日志了解原因。",
+  "msg.copy_failed": "[WARN] 复制失败（剪贴板被其他程序占用），请稍后重试：{0}",
   "msg.stale_server_killed": "[WARN] 发现上次遗留的 audiocpp_server 进程 (PID {0})，已结束以释放其占用的显存与内存。",
   "msg.pre_unload": "[SLOT] 为加载模型 {0}，已预先卸载同类型常驻模型：{1}",
   "msg.oom_retry": "[WARN] 模型加载/推理内存分配失败，已卸载其他常驻模型并重试一次…",
