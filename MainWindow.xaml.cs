@@ -725,8 +725,8 @@ public partial class MainWindow : Window
         // 运行/工作目录不再校验是否包含 audio.cpp / server，始终显示当前工作目录
         RootPathText.Text = workspaceDir;
         RootPathText.ToolTip = serverExe is null
-            ? L10n.Get("msg.server_not_found_tooltip")
-            : L10n.Format("header.server_tooltip", serverExe);
+            ? workspaceDir + "\n" + L10n.Get("msg.server_not_found_tooltip")
+            : workspaceDir + "\n" + L10n.Format("header.server_tooltip", serverExe);
         RootPathText.Foreground = (System.Windows.Media.Brush)FindResource("TextPrimary");
 
         _installedModels.Clear();
