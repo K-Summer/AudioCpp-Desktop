@@ -1,5 +1,3 @@
-using System.IO;
-using System.Linq;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -44,7 +42,7 @@ public static class ReportWriter
             Target = baseInfo.Target,
             FailureItems = [failure],
             Attempts = [attempt],
-            StateTimeline = attempt.States.ToList(),
+            StateTimeline = [.. attempt.States],
             LogDirectory = baseInfo.LogDirectory,
             MonitorLogPath = baseInfo.MonitorLogPath,
             ReportDirectory = baseInfo.ReportDirectory

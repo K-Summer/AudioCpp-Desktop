@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.Media;
 using System.Reflection;
@@ -83,6 +82,11 @@ public partial class MainWindow : Window
         UpdateReferenceFilterAvailability();
         InstalledModelChips.ItemsSource = _installedModels;
         VoicesGrid.ItemsSource = _voices;
+        // 切换回服务页时自动滚动到最新日志
+        TxtLogs.IsVisibleChanged += (_, _) =>
+        {
+            if (TxtLogs.IsVisible) ScrollLogsToEnd();
+        };
 
         _server.LogReceived += line =>
         {
@@ -1131,14 +1135,6 @@ public partial class MainWindow : Window
             _logScrollPending = false;
             TxtLogs.ScrollToEnd();
         }));
-    }
-
-    private void TxtLogs_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
-    {
-        if (TxtLogs.IsVisible)
-        {
-            ScrollLogsToEnd();
-        }
     }
 
     private void SettingsInput_Changed(object sender, RoutedEventArgs e)

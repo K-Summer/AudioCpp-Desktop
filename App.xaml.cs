@@ -1,9 +1,11 @@
 using System.IO;
 using System.Text.Json;
-using System.Threading;
 using System.Windows;
+using System.Windows.Media;
 using AudioCppDesktop.Models;
 using AudioCppDesktop.Services;
+using Microsoft.Win32;
+using MediaColor = System.Windows.Media.Color;
 
 namespace AudioCppDesktop;
 
@@ -44,6 +46,11 @@ public partial class App : System.Windows.Application
             return;
         }
         _ownsMutex = true;
+
+        // 注册全局滚动活动监听并应用系统深浅色对应的滚动条配色
+        Controls.ScrollActivity.Register();
+        ApplyScrollBarTheme();
+        SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
 
         try
         {
@@ -159,6 +166,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
         // 先置退出标志并唤醒监听线程，再释放事件与互斥量
         _isExiting = true;
         try { _activateEvent?.Set(); } catch { }
@@ -173,5 +181,48 @@ public partial class App : System.Windows.Application
             try { _singleInstanceMutex.Dispose(); } catch { }
         }
         base.OnExit(e);
+    }
+
+    private void SystemEvents_UserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        // 系统主题切换事件可能来自非 UI 线程，统一切回主线程更新滚动条配色
+        Dispatcher.BeginInvoke(new Action(ApplyScrollBarTheme));
+    }
+
+    private void ApplyScrollBarTheme()
+    {
+        if (IsSystemDarkTheme())
+        {
+            SetScrollBarBrush("ScrollBarTrackBrush", 0x3A, 0x45, 0x58);
+            SetScrollBarBrush("ScrollBarThumbBrush", 0x7A, 0x8A, 0xA1);
+            SetScrollBarBrush("ScrollBarThumbHoverBrush", 0xA8, 0xB6, 0xC8);
+            SetScrollBarBrush("ScrollBarThumbPressedBrush", 0xD5, 0xDE, 0xE9);
+        }
+        else
+        {
+            SetScrollBarBrush("ScrollBarTrackBrush", 0xE2, 0xE8, 0xF0);
+            SetScrollBarBrush("ScrollBarThumbBrush", 0x94, 0xA3, 0xB8);
+            SetScrollBarBrush("ScrollBarThumbHoverBrush", 0x64, 0x74, 0x8B);
+            SetScrollBarBrush("ScrollBarThumbPressedBrush", 0x47, 0x55, 0x69);
+        }
+    }
+
+    private void SetScrollBarBrush(string key, byte r, byte g, byte b)
+    {
+        // 替换资源画刷以触发 DynamicResource 刷新，避免修改可能已被冻结的 XAML 资源
+        Resources[key] = new SolidColorBrush(MediaColor.FromRgb(r, g, b));
+    }
+
+    private static bool IsSystemDarkTheme()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int value && value == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

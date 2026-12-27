@@ -249,7 +249,6 @@
                             <Border Grid.Row="1" Background="{StaticResource LogBg}" BorderBrush="{StaticResource LogBorder}" BorderThickness="1" CornerRadius="9" Padding="1">
                                 <TextBox x:Name="TxtLogs" IsReadOnly="True" TextWrapping="Wrap"
                                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                         IsVisibleChanged="TxtLogs_IsVisibleChanged"
                                          Background="Transparent" Foreground="{StaticResource LogForeground}" BorderThickness="0" Padding="10,8"
                                          FontFamily="Consolas" FontSize="12"/>
                             </Border>
