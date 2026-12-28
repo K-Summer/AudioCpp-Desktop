@@ -21,7 +21,7 @@ public sealed class ModelDownloader
         Timeout = Timeout.InfiniteTimeSpan
     };
 
-    public Task DownloadAsync(
+    public static Task DownloadAsync(
         string url,
         string destinationPath,
         Action<double, string> onProgress,
@@ -34,7 +34,7 @@ public sealed class ModelDownloader
     /// 顺序下载多文件模型包（主 GGUF 与 embeddings/tokenizer 等 sidecar），
     /// 将各文件进度按数量折算为整体进度，并跳过已完整存在的文件以支持断点重试。
     /// </summary>
-    public async Task DownloadFilesAsync(
+    public static async Task DownloadFilesAsync(
         IReadOnlyList<ModelDownloadFile> files,
         Action<double, string> onProgress,
         CancellationToken ct)
@@ -98,7 +98,7 @@ public sealed class ModelDownloader
         }
     }
 
-    private async Task DownloadSingleAsync(
+    private static async Task DownloadSingleAsync(
         string url,
         string destinationPath,
         bool validateGguf,
@@ -168,12 +168,10 @@ public sealed class ModelDownloader
         if (validateGguf)
         {
             var magicBuf = new byte[4];
-            await using (var check = File.OpenRead(partPath))
+            await using var check = File.OpenRead(partPath);
+            if (await check.ReadAsync(magicBuf, ct) < 4 || Encoding.ASCII.GetString(magicBuf) != "GGUF")
             {
-                if (await check.ReadAsync(magicBuf, ct) < 4 || Encoding.ASCII.GetString(magicBuf) != "GGUF")
-                {
-                    throw new InvalidDataException("文件头校验失败：下载内容不是有效的 GGUF 模型文件。");
-                }
+                throw new InvalidDataException("文件头校验失败：下载内容不是有效的 GGUF 模型文件。");
             }
         }
         else if (new FileInfo(partPath).Length <= 0)

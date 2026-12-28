@@ -13,6 +13,7 @@ public static class ModelCatalog
     public const string ModelScopeMirrorBase = "https://www.modelscope.cn/models/HereIsMark/audio.cpp-gguf/resolve/master";
     public const string HuggingFaceBase = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main";
     public const string HfMirrorBase = "https://hf-mirror.com";
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
 
     // 内置精选模型的语言与参考能力元数据（与上游 spec 保持一致），用于语言/参考类型筛选
     private static readonly string[] LangM5 = ["zh", "yue", "zh-sichuan", "en", "de", "fr", "ja", "ko"];
@@ -495,7 +496,7 @@ public static class ModelCatalog
                     var dirRel = Path.GetDirectoryName(rel.Replace('/', '\\'))?.Replace('\\', '/') ?? string.Empty;
                     if (!index.PrimariesByDirectory.TryGetValue(dirRel, out var list))
                     {
-                        list = new List<string>();
+                        list = [];
                         index.PrimariesByDirectory[dirRel] = list;
                     }
                     if (!list.Contains(rel, StringComparer.OrdinalIgnoreCase))
@@ -535,7 +536,7 @@ public static class ModelCatalog
                 ["primary"] = entry.PrimaryRelativePath.Replace('\\', '/'),
                 ["files"] = entry.PackageFiles
             };
-            var json = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });
+            var json = JsonSerializer.Serialize(manifest, IndentedJsonOptions);
             File.WriteAllText(Path.Combine(targetDir, ManifestFileName), json);
         }
         catch
@@ -758,7 +759,7 @@ public static class ModelCatalog
             {
                 // 未知多 GGUF 包：优先选择带内嵌 audio.cpp spec 的 GGUF，否则选体积最大的文件作为主模型
                 var embedded = ggufs.Where(f => GgufModelInspector.TryReadEmbeddedSpec(f) is not null).ToList();
-                var pool = embedded.Count > 0 ? embedded : ggufs.ToList();
+                var pool = embedded.Count > 0 ? embedded : [.. ggufs];
                 var main = pool
                     .OrderByDescending(f =>
                     {
@@ -816,13 +817,13 @@ public static class ModelCatalog
         var lower = fileName.ToLowerInvariant();
         var spec = GgufModelInspector.TryReadForModelFile(file);
 
-        string? family = null;
-        string? task = null;
-        var mode = "offline";
-        string? preferredId = null;
+        string family;
+        string task;
+        string mode;
+        string? preferredId;
         var displayName = Path.GetFileNameWithoutExtension(fileName);
         var description = string.Empty;
-        var options = new Dictionary<string, object>();
+        Dictionary<string, object> options;
 
         if (spec is not null && !string.IsNullOrWhiteSpace(spec.Family))
         {
@@ -874,7 +875,7 @@ public static class ModelCatalog
         };
     }
 
-    private static IReadOnlyList<string> MapSpecTasks(IReadOnlyList<string> specTasks)
+    private static List<string> MapSpecTasks(IReadOnlyList<string> specTasks)
     {
         var tokens = new List<string>();
         foreach (var raw in specTasks)
@@ -888,7 +889,7 @@ public static class ModelCatalog
         return tokens;
     }
 
-    private static string ChooseTask(IReadOnlyList<string> tokens, string category)
+    private static string ChooseTask(List<string> tokens, string category)
     {
         if (tokens.Count == 0) return "tts";
 
@@ -1040,12 +1041,12 @@ public static class ModelCatalog
         {
             id = lower.Contains("1.7b") ? "qwen3-asr-1.7b" : "qwen3-asr";
             family = "qwen3_asr"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("fun-asr-nano") || lower.Contains("fun_asr_nano"))
         {
             id = "fun-asr-nano"; family = "fun_asr_nano"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("qwen3") && lower.Contains("voicedesign"))
         {
@@ -1066,12 +1067,12 @@ public static class ModelCatalog
         else if (lower.Contains("index-tts2_5") || lower.Contains("indextts2_5") || lower.Contains("indextts2.5"))
         {
             id = "indextts-2_5"; family = "index_tts2"; task = "tts";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("index-tts2") || lower.Contains("indextts2"))
         {
             id = "indextts-2"; family = "index_tts2"; task = "tts";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("cosyvoice3"))
         {
@@ -1155,47 +1156,47 @@ public static class ModelCatalog
         else if (lower.Contains("parakeet"))
         {
             id = "parakeet-tdt"; family = "parakeet_tdt"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("canary"))
         {
             id = "canary-asr"; family = "canary_asr"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
-        else if (lower.Contains("cohere") && lower.Contains("2"))
+        else if (lower.Contains("cohere") && lower.Contains('2'))
         {
             id = "cohere-asr2"; family = "cohere_asr2"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("cohere"))
         {
             id = "cohere-asr"; family = "cohere_asr"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("crisperwhisper"))
         {
             id = "crisperwhisper"; family = "crisperwhisper"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("sensevoice"))
         {
             id = "sense-asr"; family = "sense_asr"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("gigaam"))
         {
             id = "gigaam-asr"; family = "gigaam_asr"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("moonshine"))
         {
             id = "moonshine-asr"; family = "moonshine_asr"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("vibevoice-asr") || lower.Contains("vibevoice_asr"))
         {
             id = "vibevoice-asr"; family = "vibevoice_asr"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("vibevoice"))
         {
@@ -1204,12 +1205,12 @@ public static class ModelCatalog
         else if (lower.Contains("nemotron") && lower.Contains("asr"))
         {
             id = "nemotron-asr"; family = "nemotron_asr"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
         else if (lower.Contains("granite") && lower.Contains("asr"))
         {
             id = "granite5asr"; family = "granite5asr"; task = "asr";
-            opts = new Dictionary<string, object>();
+            opts = [];
         }
 
         if (id is null || family is null) return null;

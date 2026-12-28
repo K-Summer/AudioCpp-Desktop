@@ -25,7 +25,6 @@ public partial class MainWindow : Window
     private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private readonly string _settingsPath = Path.Combine(AppContext.BaseDirectory, "gui_settings.json");
     private readonly ServerManager _server = new();
-    private readonly ModelDownloader _downloader = new();
     private readonly Dictionary<string, CancellationTokenSource> _downloadTokens = [];
     // 记录每个下载的开始时间，用于忽略启动初期的误触/双击取消
     private readonly Dictionary<string, DateTime> _downloadStartedAt = new(StringComparer.OrdinalIgnoreCase);
@@ -2103,7 +2102,7 @@ public partial class MainWindow : Window
 
         try
         {
-            await _downloader.DownloadFilesAsync(files, (pct, msg) =>
+            await ModelDownloader.DownloadFilesAsync(files, (pct, msg) =>
             {
                 Dispatcher.Invoke(() =>
                 {
