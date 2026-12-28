@@ -53,7 +53,7 @@ public sealed class ModelDownloader
                 if (existingOk)
                 {
                     var donePct = files.Count == 1 ? 100 : Math.Min(99.9, (index + 1) * 100.0 / files.Count);
-                    onProgress(donePct, files.Count == 1 ? "已安装" : $"[{index + 1}/{files.Count}] 已存在: {Path.GetFileName(file.DestinationPath)}");
+                    onProgress(donePct, files.Count == 1 ? L10n.Get("models.status_installed") : $"[{index + 1}/{files.Count}] 已存在: {Path.GetFileName(file.DestinationPath)}");
                     continue;
                 }
             }
@@ -76,7 +76,7 @@ public sealed class ModelDownloader
             await DownloadSingleAsync(file.Url, file.DestinationPath, file.ValidateGguf, callback, ct);
         }
 
-        onProgress(100, "已安装");
+        onProgress(100, L10n.Get("models.status_installed"));
     }
 
     private static bool HasGgufMagic(string path)
@@ -183,6 +183,6 @@ public sealed class ModelDownloader
 
         if (File.Exists(destinationPath)) File.Delete(destinationPath);
         File.Move(partPath, destinationPath);
-        onProgress(100, "已安装");
+        onProgress(100, L10n.Get("models.status_installed"));
     }
 }

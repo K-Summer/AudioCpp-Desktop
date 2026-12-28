@@ -572,6 +572,126 @@ public static class ModelCatalog
         }
     }
 
+    /// <summary>
+    /// 删除已下载模型对应的本地文件（单文件模型或模型包及其配套文件、安装清单），
+    /// 并清理因此变空的模型包目录；返回实际删除的文件数量。
+    /// </summary>
+    public static int DeleteInstalledModel(string modelsDir, ModelEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(modelsDir)) return 0;
+
+        var files = new List<string>();
+        void AddRelative(string? relativePath)
+        {
+            if (string.IsNullOrWhiteSpace(relativePath)) return;
+            files.Add(EnsurePathUnderModelsDir(modelsDir, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+        }
+
+        if (entry.IsPackageEntry)
+        {
+            foreach (var file in entry.PackageFiles)
+            {
+                if (string.IsNullOrWhiteSpace(file)) continue;
+                var normalized = file.Replace('\\', '/').TrimStart('/');
+                AddRelative(ComputePackageDestinationRelativePath(entry, normalized));
+            }
+            AddRelative(entry.PrimaryRelativePath);
+
+            if (!string.IsNullOrWhiteSpace(entry.TargetDirectory))
+            {
+                var targetDir = entry.TargetDirectory.Replace('\\', '/').Trim('/');
+                if (targetDir.Length > 0)
+                {
+                    var manifestPath = EnsurePathUnderModelsDir(
+                        modelsDir,
+                        Path.Combine(targetDir.Replace('/', Path.DirectorySeparatorChar), ManifestFileName));
+                    files.Add(manifestPath);
+
+                    // 安装清单记录的文件列表一并纳入删除范围，避免目录变更后遗留历史侧车文件
+                    try
+                    {
+                        if (File.Exists(manifestPath))
+                        {
+                            using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
+                            if (doc.RootElement.TryGetProperty("files", out var filesProp)
+                                && filesProp.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var item in filesProp.EnumerateArray())
+                                {
+                                    var repoFile = item.GetString();
+                                    if (string.IsNullOrWhiteSpace(repoFile)) continue;
+                                    var rel = ComputePackageDestinationRelativePath(
+                                        entry,
+                                        repoFile.Replace('\\', '/').TrimStart('/'));
+                                    AddRelative(rel);
+                                }
+                            }
+                        }
+                    }
+                    catch (JsonException)
+                    {
+                        // 清单损坏时仍按目录条目记录的 PackageFiles 删除
+                    }
+                }
+            }
+        }
+        else
+        {
+            var rootPath = EnsurePathUnderModelsDir(modelsDir, entry.FileName);
+            files.Add(rootPath);
+            if (!File.Exists(rootPath) && !File.Exists(rootPath + ".part"))
+            {
+                // 兼容用户手工放入模型子目录的同名单文件模型
+                foreach (var match in EnumerateModelFiles(modelsDir)
+                    .Where(f => string.Equals(Path.GetFileName(f), entry.FileName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    files.Add(match);
+                }
+            }
+        }
+
+        var deleted = 0;
+        var touchedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in files.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (var candidate in new[] { path, path + ".part" })
+            {
+                if (!File.Exists(candidate)) continue;
+                File.Delete(candidate);
+                deleted++;
+                if (Path.GetDirectoryName(candidate) is { Length: > 0 } directory)
+                {
+                    touchedDirs.Add(directory);
+                }
+            }
+        }
+
+        // 仅删除位于模型目录内且已为空的子目录，保留模型根目录本身
+        var rootFull = Path.GetFullPath(modelsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var rootPrefix = rootFull + Path.DirectorySeparatorChar;
+        foreach (var dir in touchedDirs.OrderByDescending(d => d.Length))
+        {
+            try
+            {
+                var current = dir;
+                while (!string.IsNullOrWhiteSpace(current)
+                    && current.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)
+                    && Directory.Exists(current)
+                    && !Directory.EnumerateFileSystemEntries(current).Any())
+                {
+                    Directory.Delete(current);
+                    current = Path.GetDirectoryName(current);
+                }
+            }
+            catch
+            {
+                // 目录清理失败不影响已完成的文件删除
+            }
+        }
+
+        return deleted;
+    }
+
     private static IEnumerable<string> EnumerateModelFiles(string modelsDir)
     {
         var files = new List<string>();

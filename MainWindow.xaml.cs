@@ -2073,7 +2073,7 @@ public partial class MainWindow : Window
 
         if (entry.IsInstalled)
         {
-            System.Windows.MessageBox.Show(L10n.Format("msg.already_installed", entry.FileName), L10n.Get("models.status_installed"), MessageBoxButton.OK, MessageBoxImage.Information);
+            DeleteInstalledModel(entry);
             return;
         }
 
@@ -2140,6 +2140,45 @@ public partial class MainWindow : Window
             _downloadTokens.Remove(entry.DownloadKey);
             _downloadStartedAt.Remove(entry.DownloadKey);
             cts.Dispose();
+        }
+    }
+
+    private void DeleteInstalledModel(ModelEntry entry)
+    {
+        if (!entry.IsInstalled || entry.IsDownloading) return;
+
+        var displayName = string.IsNullOrWhiteSpace(entry.DisplayName) ? entry.FileName : entry.DisplayName;
+        var message = L10n.Format("models.delete_confirm", displayName);
+        if (_server.IsRunning)
+        {
+            message += "\n\n" + L10n.Get("models.delete_running_warning");
+        }
+        if (System.Windows.MessageBox.Show(
+                message,
+                L10n.Get("models.delete_confirm_title"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        try
+        {
+            var deleted = ModelCatalog.DeleteInstalledModel(ActiveModelsDir, entry);
+            AppendLog(L10n.Format("models.deleted_log", entry.FileName, deleted));
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[ERROR] {entry.FileName}: {ex.Message}");
+            System.Windows.MessageBox.Show(
+                L10n.Format("models.delete_failed", ex.Message),
+                L10n.Get("models.delete_confirm_title"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            RefreshWorkspaceState();
         }
     }
 

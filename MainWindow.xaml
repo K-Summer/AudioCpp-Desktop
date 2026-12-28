@@ -430,17 +430,63 @@
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <StackPanel VerticalAlignment="Center" Margin="4,0">
-                                                        <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                        <Border x:Name="InstalledBadge" HorizontalAlignment="Left" Visibility="Collapsed"
+                                                                Background="{StaticResource AccentGreenSoft}" BorderBrush="{StaticResource AccentGreenBorder}"
+                                                                BorderThickness="1" CornerRadius="10" Padding="7,2">
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Ellipse Width="6" Height="6" Fill="{StaticResource AccentGreen}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                                                <TextBlock Text="{Binding StatusText}" FontSize="11.5" FontWeight="SemiBold"
+                                                                           Foreground="{StaticResource AccentGreen}" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <TextBlock x:Name="StatusLabel" Text="{Binding StatusText}" FontSize="11.5"
+                                                                   Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
                                                         <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Style="{StaticResource DownloadProgressBar}" Margin="0,3,0,0"/>
                                                     </StackPanel>
+                                                    <DataTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                            <Setter TargetName="InstalledBadge" Property="Visibility" Value="Visible"/>
+                                                            <Setter TargetName="StatusLabel" Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                    </DataTemplate.Triggers>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
-                                        <DataGridTemplateColumn x:Name="ColRecModelAction" Header="操作" Width="82">
+                                        <DataGridTemplateColumn x:Name="ColRecModelAction" Header="操作" Width="92">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
-                                                    <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
-                                                            Style="{StaticResource SmallButton}" Click="ModelAction_Click"/>
+                                                    <Grid VerticalAlignment="Center">
+                                                        <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
+                                                                HorizontalAlignment="Center" Click="ModelAction_Click">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource SmallButton}">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+                                                        <Button Content="{Binding ActionLabel}" Tag="{Binding}" Margin="4"
+                                                                HorizontalAlignment="Center" Click="ModelAction_Click">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource DangerButton}">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Setter Property="Padding" Value="12,5"/>
+                                                                    <Setter Property="MinHeight" Value="32"/>
+                                                                    <Setter Property="FontSize" Value="11.5"/>
+                                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+                                                    </Grid>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
@@ -482,17 +528,63 @@
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <StackPanel VerticalAlignment="Center" Margin="4,0">
-                                                        <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                        <Border x:Name="InstalledBadge" HorizontalAlignment="Left" Visibility="Collapsed"
+                                                                Background="{StaticResource AccentGreenSoft}" BorderBrush="{StaticResource AccentGreenBorder}"
+                                                                BorderThickness="1" CornerRadius="10" Padding="7,2">
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Ellipse Width="6" Height="6" Fill="{StaticResource AccentGreen}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                                                <TextBlock Text="{Binding StatusText}" FontSize="11.5" FontWeight="SemiBold"
+                                                                           Foreground="{StaticResource AccentGreen}" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <TextBlock x:Name="StatusLabel" Text="{Binding StatusText}" FontSize="11.5"
+                                                                   Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
                                                         <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Style="{StaticResource DownloadProgressBar}" Margin="0,3,0,0"/>
                                                     </StackPanel>
+                                                    <DataTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                            <Setter TargetName="InstalledBadge" Property="Visibility" Value="Visible"/>
+                                                            <Setter TargetName="StatusLabel" Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                    </DataTemplate.Triggers>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
-                                        <DataGridTemplateColumn x:Name="ColModelAction" Header="操作" Width="82">
+                                        <DataGridTemplateColumn x:Name="ColModelAction" Header="操作" Width="92">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
-                                                    <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
-                                                            Style="{StaticResource SmallButton}" Click="ModelAction_Click"/>
+                                                    <Grid VerticalAlignment="Center">
+                                                        <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
+                                                                HorizontalAlignment="Center" Click="ModelAction_Click">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource SmallButton}">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+                                                        <Button Content="{Binding ActionLabel}" Tag="{Binding}" Margin="4"
+                                                                HorizontalAlignment="Center" Click="ModelAction_Click">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource DangerButton}">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Setter Property="Padding" Value="12,5"/>
+                                                                    <Setter Property="MinHeight" Value="32"/>
+                                                                    <Setter Property="FontSize" Value="11.5"/>
+                                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+                                                    </Grid>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
@@ -525,17 +617,63 @@
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <StackPanel VerticalAlignment="Center" Margin="4,0">
-                                                        <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                        <Border x:Name="InstalledBadge" HorizontalAlignment="Left" Visibility="Collapsed"
+                                                                Background="{StaticResource AccentGreenSoft}" BorderBrush="{StaticResource AccentGreenBorder}"
+                                                                BorderThickness="1" CornerRadius="10" Padding="7,2">
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Ellipse Width="6" Height="6" Fill="{StaticResource AccentGreen}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                                                <TextBlock Text="{Binding StatusText}" FontSize="11.5" FontWeight="SemiBold"
+                                                                           Foreground="{StaticResource AccentGreen}" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <TextBlock x:Name="StatusLabel" Text="{Binding StatusText}" FontSize="11.5"
+                                                                   Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
                                                         <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Style="{StaticResource DownloadProgressBar}" Margin="0,3,0,0"/>
                                                     </StackPanel>
+                                                    <DataTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                            <Setter TargetName="InstalledBadge" Property="Visibility" Value="Visible"/>
+                                                            <Setter TargetName="StatusLabel" Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                    </DataTemplate.Triggers>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
-                                        <DataGridTemplateColumn x:Name="ColAsrModelAction" Header="操作" Width="82">
+                                        <DataGridTemplateColumn x:Name="ColAsrModelAction" Header="操作" Width="92">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
-                                                    <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
-                                                            Style="{StaticResource SmallButton}" Click="ModelAction_Click"/>
+                                                    <Grid VerticalAlignment="Center">
+                                                        <Button Content="{Binding ActionLabel}" Tag="{Binding}" Padding="8,4" Margin="4"
+                                                                HorizontalAlignment="Center" Click="ModelAction_Click">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource SmallButton}">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+                                                        <Button Content="{Binding ActionLabel}" Tag="{Binding}" Margin="4"
+                                                                HorizontalAlignment="Center" Click="ModelAction_Click">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource DangerButton}">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Setter Property="Padding" Value="12,5"/>
+                                                                    <Setter Property="MinHeight" Value="32"/>
+                                                                    <Setter Property="FontSize" Value="11.5"/>
+                                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+                                                    </Grid>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
