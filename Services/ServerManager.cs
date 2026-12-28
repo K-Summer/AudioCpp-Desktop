@@ -729,6 +729,25 @@ public sealed class ServerManager : IDisposable
         }
     }
 
+    private static Dictionary<string, object> BuildEffectiveRequestOptions(InstalledModelInfo model, GuiSettings settings)
+    {
+        var opts = new Dictionary<string, object>(model.DefaultRequestOptions);
+        if (settings.CrossLingualMode)
+        {
+            if (string.Equals(model.Family, "qwen3_tts", StringComparison.OrdinalIgnoreCase)
+                && (string.Equals(model.Id, "qwen3-clone", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(model.Id, "qwen3-1.7b", StringComparison.OrdinalIgnoreCase)))
+            {
+                opts["x_vector_only_mode"] = true;
+            }
+            else if (string.Equals(model.Family, "cosyvoice3", StringComparison.OrdinalIgnoreCase))
+            {
+                opts["template_name"] = "cross_lingual";
+            }
+        }
+        return opts;
+    }
+
     public static string WriteServerConfig(string modelsDir, string voiceDir, GuiSettings settings, List<InstalledModelInfo> models, int? listenPort = null)
     {
         var voiceDirPosix = Path.GetFullPath(voiceDir).Replace('\\', '/');
@@ -765,7 +784,7 @@ public sealed class ServerManager : IDisposable
                 ["path"] = Path.GetFullPath(m.FullPath).Replace('\\', '/'),
                 ["task"] = m.Task,
                 ["mode"] = string.IsNullOrWhiteSpace(m.Mode) ? "offline" : m.Mode,
-                ["default_request_options"] = m.DefaultRequestOptions
+                ["default_request_options"] = BuildEffectiveRequestOptions(m, settings)
             }).ToList()
         };
 
@@ -776,9 +795,29 @@ public sealed class ServerManager : IDisposable
         return configPath;
     }
 
+    public static bool IsTcpPortInUse(int port)
+    {
+        try
+        {
+            return IPGlobalProperties.GetIPGlobalProperties()
+                .GetActiveTcpListeners()
+                .Any(ep => ep.Port == port);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task<bool> StartAsync(string portableRoot, string modelsDir, string voiceDir, GuiSettings settings, CancellationToken ct = default)
     {
         if (IsRunning) return true;
+
+        if (IsTcpPortInUse(settings.Port))
+        {
+            LogReceived?.Invoke($"[ERROR] 端口 {settings.Port} 已被其他进程占用，请先关闭占用该端口的程序或在设置中更换监听端口。");
+            return false;
+        }
 
         // 兼容 <root>\bin\audiocpp_server.exe 与 <root>\audiocpp_server.exe 两种布局，
         // 若传入的是普通工作目录则通过环境变量/程序目录继续解析服务程序位置
@@ -846,7 +885,8 @@ public sealed class ServerManager : IDisposable
         LogReceived?.Invoke(
             $"[INFO] 已生成配置: {configPath} ({models.Count} 个模型, 后端={settings.Backend.ToUpperInvariant()}, " +
             $"公共端口={settings.Port}（{(forwarder.DualStack ? "IPv4+IPv6 双栈" : "仅 IPv4（系统未启用 IPv6）")}）, 后端内部端口={internalPort}, " +
-            $"TTS上限={ttsLimit}, ASR上限={asrLimit}, 空闲卸载={ResolveIdleUnloadMinutes(settings)}分钟)");
+            $"TTS上限={ttsLimit}, ASR上限={asrLimit}, 空闲卸载={ResolveIdleUnloadMinutes(settings)}分钟" +
+            $"{(settings.CrossLingualMode ? ", 跨语种模式=开启" : string.Empty)})");
 
         // PATH 需包含 exe 实际所在目录，兼容 exe 位于根目录或 bin 子目录的两种运行包
         var binDir = Path.GetDirectoryName(exePath) ?? runtimeRoot;

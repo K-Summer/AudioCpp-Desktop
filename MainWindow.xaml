@@ -131,6 +131,7 @@
                                         <RowDefinition Height="38"/>
                                         <RowDefinition Height="38"/>
                                         <RowDefinition Height="34"/>
+                                        <RowDefinition Height="34"/>
                                     </Grid.RowDefinitions>
 
                                     <TextBlock x:Name="LblBackend" Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="推理后端："/>
@@ -160,7 +161,10 @@
                                         <TextBlock x:Name="LblIdleUnloadHint" Style="{StaticResource HintText}" Text="（空闲后释放显存，0=不卸载）" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                     </StackPanel>
 
-                                    <CheckBox x:Name="ChkMinimizeToTray" Grid.Row="5" Grid.ColumnSpan="2" Content="关闭窗口时最小化到系统托盘（服务继续在后台运行）"
+                                    <CheckBox x:Name="ChkCrossLingual" Grid.Row="5" Grid.ColumnSpan="2" Content="跨语种克隆模式（去口音，支持 Qwen3 / CosyVoice 3）"
+                                              IsChecked="False" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" Click="CrossLingual_Click"/>
+
+                                    <CheckBox x:Name="ChkMinimizeToTray" Grid.Row="6" Grid.ColumnSpan="2" Content="关闭窗口时最小化到系统托盘（服务继续在后台运行）"
                                               IsChecked="True" VerticalAlignment="Center" Click="SettingsInput_Changed"/>
                                 </Grid>
                             </StackPanel>

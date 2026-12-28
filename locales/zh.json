@@ -27,6 +27,8 @@
   "server.max_slot_hint": "（0=不限，建议 1）",
   "server.idle_unload": "空闲卸载(分钟)：",
   "server.idle_unload_hint": "（空闲后释放显存，0=不卸载）",
+  "server.cross_lingual": "跨语种克隆模式（去口音，支持 Qwen3 / CosyVoice 3）",
+  "server.cross_lingual_tip": "开启后：Qwen3-TTS 切换为纯声纹向量模式（x_vector_only_mode，跨语种去口音且免填参考文本）；CosyVoice 3 切换为 cross_lingual 模板；IndexTTS 2.5 / VoxCPM 2 原生支持不受影响。同语种追求极致语气还原建议关闭。服务运行中切换会自动重新应用配置立即生效。",
   "server.minimize_tray": "关闭窗口时最小化到系统托盘（服务继续在后台运行）",
   "api.title": "OpenAI 兼容 API 接入（Open WebUI / Legado / CloneTTS 等）",
   "api.lan_url": "局域网地址：",
@@ -126,7 +128,7 @@
   "voices.col_prompt": "参考音频逐字文本 (prompt_text，双击编辑)",
   "voices.col_asr": "识别",
   "voices.col_play": "试听",
-  "voices.dir_hint": "当前音色目录：{0}  |  提示：audio.cpp 仅识别 .wav（导入 mp3/m4a 时若有 ffmpeg 自动转码）。Qwen3/CosyVoice3/VoxCPM2/M5 需逐字填参考文本，IndexTTS 2.5 可留空。",
+  "voices.dir_hint": "当前音色目录：{0}  |  提示：audio.cpp 仅识别 .wav（导入 mp3/m4a 时若有 ffmpeg 自动转码）。Qwen3/CosyVoice3/VoxCPM2/M5 默认需逐字填参考文本，IndexTTS 2.5（以及开启「跨语种克隆模式」时的 Qwen3）可留空。",
   "about.version_line": "桌面端版本：{0}  |  推理引擎：audio.cpp v0.9.9（Windows x64 CUDA 12 / CPU）  |  开源协议：Apache-2.0",
   "about.desc": "AudioCpp Desktop 是一款开源的原生 Windows WPF (.NET 8) 桌面控制台，用于图形化管理本地 audio.cpp 多模型语音合成服务。提供标准 OpenAI 兼容接口（/v1/audio/speech、/v1/audio/voices），可直接接入 Open WebUI、SillyTavern、开源阅读（Legado）、CloneTTS 等任意支持 OpenAI TTS 的客户端。",
   "about.links_header": "相关项目与模型镜像",
@@ -196,5 +198,6 @@
   "msg.asr_start_server": "请先点击右上角「▶ 启动服务」（如果刚下载完 ASR 模型，请先重启一次服务使其加载）。",
   "msg.asr_failed_title": "识别失败",
   "msg.asr_failed_body": "语音识别失败：{0}\n（如刚下载 ASR 模型，请先停止并重新启动服务）",
+  "msg.restarting_for_cross_lingual": "[INFO] 已切换「跨语种克隆模式」，正在自动重载服务配置使其立即生效...",
   "msg.play_failed": "播放失败"
 }

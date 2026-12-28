@@ -20,6 +20,7 @@ public sealed class GuiSettings
     public int? IdleUnloadMinutes { get; set; }
     public int Threads { get; set; } = 4;
     public string DownloadSource { get; set; } = "modelscope";
+    public bool CrossLingualMode { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public string Language { get; set; } = string.Empty;
     // 日志显示的最低级别阈值（Debug/Info/Warn/Error）

@@ -46,6 +46,7 @@ public partial class MainWindow : Window
     private bool _forceExit;
     private bool _isShuttingDown;
     private bool _isTranscribing;
+    private bool _isRestartingServer;
     private bool _initializing = true;
     private string _lastDefaultTestText = string.Empty;
     // 快捷试听按钮阶段：空闲（合成试听）→ 自动启动服务中 → 合成中 → 试听中（音频就绪并播放）
@@ -242,6 +243,8 @@ public partial class MainWindow : Window
         LblMaxAsrHint.Text = L10n.Get("server.max_slot_hint");
         LblIdleUnload.Text = L10n.Get("server.idle_unload");
         LblIdleUnloadHint.Text = L10n.Get("server.idle_unload_hint");
+        ChkCrossLingual.Content = L10n.Get("server.cross_lingual");
+        ChkCrossLingual.ToolTip = L10n.Get("server.cross_lingual_tip");
         ChkMinimizeToTray.Content = L10n.Get("server.minimize_tray");
 
         LblPhoneConnect.Text = L10n.Get("api.title");
@@ -681,6 +684,7 @@ public partial class MainWindow : Window
         TxtMaxTtsModels.Text = ServerManager.ResolveMaxLoadedTts(_settings).ToString();
         TxtMaxAsrModels.Text = ServerManager.ResolveMaxLoadedAsr(_settings).ToString();
         TxtIdleUnloadMinutes.Text = ServerManager.ResolveIdleUnloadMinutes(_settings).ToString();
+        ChkCrossLingual.IsChecked = _settings.CrossLingualMode;
         ChkMinimizeToTray.IsChecked = _settings.MinimizeToTrayOnClose;
         var savedLogLevel = LogLevels.ParseSetting(_settings.LogLevel);
         if (FindName("CmbLogLevel") is System.Windows.Controls.ComboBox cmbLogLevel)
@@ -712,6 +716,7 @@ public partial class MainWindow : Window
         if (int.TryParse(TxtIdleUnloadMinutes.Text.Trim(), out var idleMinutes) && idleMinutes is >= 0 and <= 1440)
             _settings.IdleUnloadMinutes = idleMinutes;
         else TxtIdleUnloadMinutes.Text = ServerManager.ResolveIdleUnloadMinutes(_settings).ToString();
+        _settings.CrossLingualMode = ChkCrossLingual.IsChecked == true;
         _settings.MinimizeToTrayOnClose = ChkMinimizeToTray.IsChecked == true;
         _settings.LogLevel = LogLevels.ToSettingValue(_minLogLevel);
         UpdateLanUrlBox();
@@ -1267,6 +1272,47 @@ public partial class MainWindow : Window
     }
 
     private void SettingsInput_LostFocus(object sender, RoutedEventArgs e) => ReadSettingsFromUi();
+
+    private async void CrossLingual_Click(object sender, RoutedEventArgs e)
+    {
+        if (_initializing) return;
+        var prev = _settings.CrossLingualMode;
+        ReadSettingsFromUi();
+        if (prev == _settings.CrossLingualMode || !_server.IsRunning || _isRestartingServer)
+        {
+            return;
+        }
+
+        _isRestartingServer = true;
+        ChkCrossLingual.IsEnabled = false;
+        BtnStart.IsEnabled = false;
+        BtnStop.IsEnabled = false;
+        BtnTestSpeak.IsEnabled = false;
+        try
+        {
+            AppendLog(L10n.Get("msg.restarting_for_cross_lingual"));
+            StatusText.Text = L10n.Get("status.starting");
+            StatusText.Foreground = (System.Windows.Media.Brush)FindResource("AccentAmber");
+            StatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 243, 199));
+
+            _server.Stop(silent: true);
+            await Task.Delay(250);
+
+            var ok = await _server.StartAsync(_settings.PortableRootDir, ActiveModelsDir, ActiveVoiceDir, _settings);
+            UpdateRunningUi(_server.IsRunning);
+            if (!ok && !_server.IsRunning)
+            {
+                System.Windows.MessageBox.Show(L10n.Get("msg.start_failed_body"), L10n.Get("msg.start_failed_title"), MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+        finally
+        {
+            _isRestartingServer = false;
+            ChkCrossLingual.IsEnabled = true;
+            BtnTestSpeak.IsEnabled = true;
+            UpdateRunningUi(_server.IsRunning);
+        }
+    }
 
     private void BrowseRoot_Click(object sender, RoutedEventArgs e)
     {

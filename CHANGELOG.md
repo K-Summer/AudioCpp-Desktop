@@ -2,6 +2,16 @@
 
 [简体中文介绍](README_ZH.md) · [English overview](README.md)
 
+## 0.1.3
+
+- 服务运行参数新增「跨语种克隆模式（去口音）」开关：开启后自动为 `Qwen3-TTS` 启用纯声纹向量模式（`x_vector_only_mode=true`，消除跨语种口音串味且免填参考文本）、为 `CosyVoice 3` 切换 `cross_lingual` 模板，同时保持 `IndexTTS 2.5` / `VoxCPM 2` 原生跨语种兼容；服务运行中切换该开关时自动无缝重载配置立即生效，所有 OpenAI TTS 客户端无需修改。
+- 新增单实例运行限制与启动前端口占用检测：重复打开程序时自动唤起已有窗口（含托盘恢复）而不再多开进程，彻底避免多实例端口冲突串台。
+- 完整整合包内置推理引擎升级至 `audio.cpp v0.9.9`（对齐 Qwen3-TTS Base 克隆精度与重采样、优化 IndexTTS 2.5 尾音处理、提升 CosyVoice 3 / VoxCPM 2 与 ASR 推理性能及 Windows 便携包兼容性）。
+
+- Added a unified "Cross-Lingual Clone Mode" toggle in Server Settings: automatically enables `x_vector_only_mode=true` for `Qwen3-TTS` (eliminating source-language accent bleed and making reference transcripts optional) and `template_name=cross_lingual` for `CosyVoice 3`, while keeping `IndexTTS 2.5` / `VoxCPM 2` native cross-lingual behavior intact; toggling while running automatically reloads the server configuration to take effect immediately.
+- Enforced single-instance startup (focusing/restoring the existing window from tray on second launch) and added pre-start TCP port conflict detection to prevent duplicate server instances from colliding.
+- Upgraded the bundled inference engine in the AllInOne package to `audio.cpp v0.9.9` (Python-aligned Qwen3-TTS Base cloning and resampling, IndexTTS 2.5 ending fade/trim improvements, CosyVoice 3 / VoxCPM 2 / ASR speedups, and Windows portable runtime fixes).
+
 ## 0.1.2
 
 - 修复顶部栏在路径较长或缺失推理引擎提示时，「选择目录...」和「刷新」按钮被挤出可视区的问题，并补充悬停完整路径提示。
