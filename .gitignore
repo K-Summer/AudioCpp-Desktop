@@ -9,3 +9,5 @@ gui_settings.json
 .vs/
 # 忽略 VS Code 工作区配置
 .vscode/
+# 本地自动化测试工具不纳入版本库
+Tools/AutoTestMonitor/
