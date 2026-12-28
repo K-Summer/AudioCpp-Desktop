@@ -37,7 +37,7 @@
   - Resumable HTTP downloads from **ModelScope** (`ziansoft/audiocpp-tts-gguf` built-in models and the `HereIsMark/audio.cpp-gguf` mirror), **HuggingFace official** (`audio-cpp/audio.cpp-gguf`) and the **hf-mirror.com China accelerator**, with automatic `GGUF` magic header validation.
   - Supports customizable workspace, model, and reference-audio folders across drives (editable path fields plus auto-scan) without duplicating large files; the workspace can be any directory and does not need audio.cpp.
 - **Voice Library & Built-in ASR Auto-Transcribe**
-  - Manage `.wav` reference voices and edit `prompt_text` in a table, preview audio, auto-convert `.mp3`/`.m4a`/`.flac` to 24 kHz mono `.wav` via `ffmpeg`, and auto-transcribe reference transcripts using local `Fun-ASR-Nano` or `Qwen3-ASR`.
+  - Automatically creates `voice-library/` beside the executable on first launch. Manage `.wav` reference voices and edit `prompt_text` in a table, preview audio, rename added voices, auto-convert `.mp3`/`.m4a`/`.flac` to 24 kHz mono `.wav` via `ffmpeg`, and auto-transcribe reference transcripts using local `Fun-ASR-Nano` or `Qwen3-ASR`.
 - **Extensible JSON Language Packs**
   - Ships with `locales/en.json` and `locales/zh.json` (embedded fallback + external override). Drop any new `locales/<code>.json` file next to the executable to add a new language immediately.
 
@@ -58,10 +58,10 @@ When the release does not bundle `audio.cpp`, users can either pick any workspac
 
 Model and reference-audio folders are two independent, editable path items configured in the UI (or via environment variables) and are fully decoupled from the server runtime folder:
 
-- `AUDIOCPP_MODELS_DIR` (alias `AUDIOCPP_MODEL_DIR`): folder for GGUF models (highest priority); otherwise the saved UI folder, otherwise auto-scan of the workspace, app folder, current folder, server folder and their parents, falling back to `<workspace>/models/`.
+- `AUDIOCPP_MODELS_DIR` (alias `AUDIOCPP_MODEL_DIR`): folder for GGUF models (highest priority); otherwise the saved UI folder, otherwise auto-scan of the workspace, app folder, current folder and server folder, falling back to `<workspace>/models/`.
 - `AUDIOCPP_VOICE_DIR` (aliases `AUDIOCPP_REFERENCE_DIR` / `AUDIOCPP_VOICES_DIR`): folder for reference `.wav` files and `prompt_text` (highest priority); otherwise the saved UI folder, otherwise auto-scan for voice folders, falling back to `<workspace>/voice-library/`.
 - The top-bar Workspace Folder can be any directory and does not need to contain `audio.cpp` or `audiocpp_server.exe`; model and reference-audio management stay usable even without a backend, and only starting the server requires a resolvable `audiocpp_server.exe` (environment variable, workspace, app folder, current folder, or system `PATH`).
-- Both Models and Voice Library pages provide an **Auto Scan** button and recursively discover model packages and nested reference audio files.
+- Both Models and Voice Library pages provide an **Auto Scan** button. Model scanning recursively discovers GGUF model packages; Voice Library auto-scan finds candidate audio files and opens a selection dialog so users can choose which files to copy (or transcode via `ffmpeg`) into the program's `voice-library/` folder; the backend expects the selected reference-audio folder to directly contain the `.wav` files (a log warning is emitted when only nested files are found).
 - The generated `server.json` is written to `%LOCALAPPDATA%\AudioCppDesktop\` instead of the audio.cpp runtime folder, so `AUDIOCPP_ROOT` may point to a read-only or shared installation.
 
 PowerShell example:

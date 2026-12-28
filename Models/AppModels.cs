@@ -211,6 +211,7 @@ public sealed class VoiceItem : INotifyPropertyChanged
     public required string Name { get; init; }
     public required string FilePath { get; init; }
     public required string SizeText { get; init; }
+    public string RenameLabel => L10n.Get("voices.rename");
 
     public string PromptText
     {

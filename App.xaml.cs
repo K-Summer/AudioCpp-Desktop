@@ -72,6 +72,8 @@ public partial class App : System.Windows.Application
         }
 
         base.OnStartup(e);
+        // 首次启动时确保程序所在目录存在默认参考音色目录 voice-library
+        VoiceLibraryManager.EnsureDefaultVoiceLibrary();
         // 因 App.xaml 已移除 StartupUri，这里在通过单实例检查后手动创建主窗口
         var mainWindow = new MainWindow();
         MainWindow = mainWindow;

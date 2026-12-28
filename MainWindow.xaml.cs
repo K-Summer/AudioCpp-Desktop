@@ -359,6 +359,7 @@ public partial class MainWindow : Window
         ColVoiceName.Header = L10n.Get("voices.col_name");
         ColVoiceSize.Header = L10n.Get("voices.col_size");
         ColVoicePrompt.Header = L10n.Get("voices.col_prompt");
+        ColVoiceRename.Header = L10n.Get("voices.col_rename");
         ColVoiceAsr.Header = L10n.Get("voices.col_asr");
         ColVoicePlay.Header = L10n.Get("voices.col_play");
 
@@ -1272,6 +1273,21 @@ public partial class MainWindow : Window
         {
             _loggedScanSignature = scanSignature;
             AppendLog(L10n.Format("msg.scan_summary", modelsDir, installed.Count, voiceDir, _voices.Count));
+            // audio.cpp 只从 voice_dir 直接读取 .wav；明确指出目录配置问题，避免仅递归列出音色却无法合成
+            try
+            {
+                var directWavCount = Directory.Exists(voiceDir)
+                    ? Directory.GetFiles(voiceDir, "*.wav", SearchOption.TopDirectoryOnly).Length
+                    : 0;
+                if (directWavCount == 0 && _voices.Count > 0)
+                {
+                    AppendLog(L10n.Format("msg.voice_dir_no_direct_wav", voiceDir, _voices.Count));
+                }
+            }
+            catch
+            {
+                // 目录不可读时忽略提示
+            }
         }
 
         UpdateLanUrlBox();
@@ -2304,29 +2320,156 @@ public partial class MainWindow : Window
         RefreshWorkspaceState();
     }
 
-    private void ScanVoiceDir_Click(object sender, RoutedEventArgs e)
+    private async void ScanVoiceDir_Click(object sender, RoutedEventArgs e)
     {
-        var roots = ServerManager.GetDataScanRoots(ActiveWorkspaceDir, ActiveServerRoot);
-        var discovered = ServerManager.DiscoverVoiceDir(roots);
-        var envDir = ServerManager.DetectEnvironmentVoiceDir();
-        if (discovered is null)
+        var targetDir = VoiceLibraryManager.EnsureDefaultVoiceLibrary();
+        var roots = new List<string>(ServerManager.GetDataScanRoots(ActiveWorkspaceDir, ActiveServerRoot));
+        var activeVoice = ActiveVoiceDir;
+        if (!string.IsNullOrWhiteSpace(activeVoice)
+            && Directory.Exists(activeVoice)
+            && !string.Equals(Path.GetFullPath(activeVoice), Path.GetFullPath(targetDir), StringComparison.OrdinalIgnoreCase)
+            && VoiceLibraryManager.HasDirectAudioFiles(activeVoice))
+        {
+            roots.Add(activeVoice);
+        }
+
+        var scanned = VoiceLibraryManager.ScanAudioFiles(roots, targetDir);
+        if (scanned.Count == 0)
         {
             AppendLog(L10n.Format("msg.scan_voices_none", string.Join("; ", roots)));
+            System.Windows.MessageBox.Show(L10n.Get("msg.scan_voice_none"), L10n.Get("msg.notice"), MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dialog = new AudioCppDesktop.Controls.VoiceScanDialog(scanned, targetDir) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.SelectedFiles.Count == 0)
+        {
+            return;
+        }
+
+        var added = 0;
+        var failed = 0;
+        foreach (var file in dialog.SelectedFiles)
+        {
+            try
+            {
+                var outPath = await VoiceLibraryManager.ImportAudioAsync(
+                    ActiveServerRoot,
+                    targetDir,
+                    file.FullPath,
+                    avoidOverwrite: true);
+                AppendLog($"[VOICE] Added: {Path.GetFileName(outPath)} <- {file.FullPath}");
+                added++;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                AppendLog($"[ERROR] Add failed ({file.DisplayPath}): {ex.Message}");
+            }
+        }
+
+        var envDir = ServerManager.DetectEnvironmentVoiceDir();
+        if (envDir is null)
+        {
+            if (added > 0)
+            {
+                _settings.VoiceDir = targetDir;
+                SaveSettings();
+                LogEnvOverride(ServerManager.EnvVoiceDir, envDir);
+            }
         }
         else
         {
-            AppendLog(L10n.Format("msg.scan_voices_found", discovered.Path, discovered.ResourceCount));
-            if (envDir is null)
+            AppendLog(L10n.Format("msg.voice_dir_from_env", envDir));
+        }
+
+        RefreshWorkspaceState();
+        AppendLog(L10n.Format("msg.scan_voices_added", added, targetDir, failed));
+        if (failed > 0)
+        {
+            System.Windows.MessageBox.Show(
+                L10n.Format("msg.scan_voice_add_partial", added, failed),
+                L10n.Get("msg.import_failed"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        else
+        {
+            System.Windows.MessageBox.Show(
+                L10n.Format("msg.scan_voice_add_done", added, targetDir),
+                L10n.Get("msg.saved_title"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+    }
+
+    private void RenameVoice_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button { Tag: VoiceItem item }) return;
+        VoicesGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+        VoicesGrid.CommitEdit(DataGridEditingUnit.Row, true);
+
+        while (true)
+        {
+            var dialog = new AudioCppDesktop.Controls.TextInputDialog(
+                this,
+                L10n.Get("msg.rename_title"),
+                L10n.Get("msg.rename_prompt"),
+                item.Name);
+            if (dialog.ShowDialog() != true) return;
+
+            var rawName = dialog.InputText;
+            var newName = rawName.Trim();
+            if (newName.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
             {
-                _settings.VoiceDir = ServerManager.NormalizeDirectoryPath(discovered.Path) ?? discovered.Path;
-                SaveSettings();
+                newName = newName[..^4].Trim();
             }
-            else
+            if (string.IsNullOrWhiteSpace(newName)
+                || newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+                || newName.Contains('\\')
+                || newName.Contains('/'))
             {
-                AppendLog(L10n.Format("msg.voice_dir_from_env", envDir));
+                System.Windows.MessageBox.Show(
+                    L10n.Format("msg.rename_invalid", rawName),
+                    L10n.Get("msg.rename_title"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                continue;
+            }
+            if (string.Equals(newName, item.Name, StringComparison.Ordinal))
+            {
+                return;
+            }
+            if (_voices.Any(v => !ReferenceEquals(v, item) && string.Equals(v.Name, newName, StringComparison.OrdinalIgnoreCase)))
+            {
+                System.Windows.MessageBox.Show(
+                    L10n.Format("msg.rename_exists", newName),
+                    L10n.Get("msg.rename_title"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                continue;
+            }
+
+            try
+            {
+                VoiceLibraryManager.SavePromptText(ActiveVoiceDir, _voices);
+                var newPath = VoiceLibraryManager.RenameVoiceFile(item.FilePath, newName);
+                VoiceLibraryManager.RenamePromptEntry(ActiveVoiceDir, item.Name, newName);
+                AppendLog(L10n.Format("msg.rename_done", item.Name, Path.GetFileNameWithoutExtension(newPath)));
+                RefreshWorkspaceState();
+                return;
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"[ERROR] Rename failed ({item.Name} -> {newName}): {ex.Message}");
+                System.Windows.MessageBox.Show(
+                    L10n.Format("msg.rename_failed", ex.Message),
+                    L10n.Get("msg.rename_title"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
             }
         }
-        RefreshWorkspaceState();
     }
 
     private void OpenModelsDir_Click(object sender, RoutedEventArgs e)

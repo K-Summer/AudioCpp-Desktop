@@ -361,8 +361,8 @@ public sealed class ServerManager : IDisposable
     };
 
     /// <summary>
-    /// 汇总自动扫描候选根目录：工作目录、程序目录、当前工作目录、后端根目录及其上级目录。
-    /// 工作目录与程序目录优先，结果去重并只保留存在的目录。
+    /// 汇总自动扫描候选根目录：工作目录、程序目录、当前工作目录、后端根目录。
+    /// 工作目录与程序目录优先，结果去重并只保留存在的目录；不再向上扫描父目录，避免误扫其他项目目录。
     /// </summary>
     public static IReadOnlyList<string> GetDataScanRoots(string? workspaceDir, string? serverRoot, string? appBaseDir = null)
     {
@@ -377,13 +377,6 @@ public sealed class ServerManager : IDisposable
             if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
             {
                 roots.Add(dir);
-            }
-        }
-        foreach (var dir in new[] { normalizedWorkspace, normalizedAppBase, normalizedCwd, normalizedServerRoot })
-        {
-            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) && Directory.GetParent(dir) is { } parent)
-            {
-                roots.Add(parent.FullName);
             }
         }
 
@@ -425,9 +418,15 @@ public sealed class ServerManager : IDisposable
                 if (count <= 0) continue;
                 var isNamed = preferredNames.Contains(Path.GetFileName(dir), StringComparer.OrdinalIgnoreCase);
                 var hasDirect = directCounts.TryGetValue(dir, out var direct) && direct > 0;
-                // 数量优先；数量相同时优先命名目录（models / voice-library 等），其次优先具体子目录而非整个工作目录
-                var score = (long)count * 10000
-                    + (isNamed ? 100 : 0)
+
+                // 参考音频目录必须直接包含 .wav 文件，否则后端无法按 voice 名称找到参考音频；
+                // 模型目录允许命名目录（如 models）通过模型包子目录递归包含 GGUF。
+                if (!hasDirect && !(isModel && isNamed)) continue;
+
+                // 命名资源目录优先；其次直接包含资源文件的目录；避免选中仅聚合子目录资源的父目录
+                var effectiveCount = isNamed ? count : (hasDirect ? direct : 0);
+                var score = (isNamed ? 1_000_000_000L : 0L)
+                    + effectiveCount * 1000L
                     + (string.Equals(dir, root, StringComparison.OrdinalIgnoreCase) ? 0 : 10)
                     + (hasDirect ? 1 : 0);
                 if (score > bestScore)

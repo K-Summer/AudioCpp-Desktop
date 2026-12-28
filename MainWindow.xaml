@@ -729,6 +729,13 @@
                                 <DataGridTextColumn x:Name="ColVoiceName" Header="音色名 (文件名)" Binding="{Binding Name}" IsReadOnly="True" Width="170"/>
                                 <DataGridTextColumn x:Name="ColVoiceSize" Header="大小" Binding="{Binding SizeText}" IsReadOnly="True" Width="85"/>
                                 <DataGridTextColumn x:Name="ColVoicePrompt" Header="参考音频逐字文本 (prompt_text，双击编辑)" Binding="{Binding PromptText, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                <DataGridTemplateColumn x:Name="ColVoiceRename" Header="重命名" Width="84">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button Content="{Binding RenameLabel}" Tag="{Binding}" Style="{StaticResource SmallButton}" Padding="8,3" Margin="4" Click="RenameVoice_Click"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTemplateColumn x:Name="ColVoiceAsr" Header="识别" Width="72">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>

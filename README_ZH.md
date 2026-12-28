@@ -36,7 +36,7 @@
   - 支持 **魔搭 ModelScope 国内镜像**（`ziansoft/audiocpp-tts-gguf`，免梯直连）与 **HuggingFace 官方源** 断点续传下载，下载完成自动校验 `GGUF` 文件头。
   - 支持自定义工作目录、模型目录与音色目录（界面可编辑路径或自动扫描发现），跨盘共享大文件无需重复拷贝；工作目录可任意选择，无需放置 audio.cpp。
 - **参考音色库与内置 ASR 自动听写**
-  - 表格化管理 `voice-library/` 中的 `.wav` 参考音频和 `prompt_text`，支持在线试听；导入 `.mp3`/`.m4a`/`.flac` 时若本机有 `ffmpeg` 会自动转码为 24 kHz 单声道 `.wav`。
+  - 首次启动时自动在程序所在目录创建 `voice-library/` 目录。表格化管理 `voice-library/` 中的 `.wav` 参考音频和 `prompt_text`，支持在线试听与重命名已添加音色；导入 `.mp3`/`.m4a`/`.flac` 时若本机有 `ffmpeg` 会自动转码为 24 kHz 单声道 `.wav`。
   - 支持调用本地 `Fun-ASR-Nano` 或 `Qwen3-ASR` 一键自动识别参考音频文本并保存。
 - **外置 JSON 多语言包**
   - 自带 `locales/zh.json` 与 `locales/en.json`（内置嵌入兜底 + 外部覆盖）。将任意新语言包 `locales/<code>.json` 放入程序同级 `locales/` 目录即可自动加载并实时切换。
@@ -58,10 +58,10 @@
 
 模型目录与参考音频目录是相互独立、可在界面直接输入或通过「更换目录...」配置的两个路径项，且独立于上述后端运行目录设置：
 
-- `AUDIOCPP_MODELS_DIR`：模型（GGUF）存放目录，优先级最高；否则使用界面保存目录，再否则自动扫描工作目录、程序目录、当前目录、后端目录及其上级目录，未发现时默认使用工作目录下的 `models/`。
+- `AUDIOCPP_MODELS_DIR`：模型（GGUF）存放目录，优先级最高；否则使用界面保存目录，再否则自动扫描工作目录、程序目录、当前目录、后端目录，未发现时默认使用工作目录下的 `models/`。
 - `AUDIOCPP_VOICE_DIR`（别名 `AUDIOCPP_REFERENCE_DIR`）：参考音频（.wav 与 `prompt_text`）目录，优先级最高；否则使用界面保存目录，再否则自动扫描常见音色目录，未发现时默认使用工作目录下的 `voice-library/`。
 - 界面顶部「工作目录」可以是任意目录，不要求包含 `audio.cpp` 或 `audiocpp_server.exe`；模型与参考音频管理在后端目录无效时也可独立使用，仅启动服务需要检测到 `audiocpp_server.exe`（来自环境变量、工作目录或程序目录）。
-- 模型页与参考音色页均提供「自动扫描」按钮，并支持递归发现模型包与嵌套目录中的参考音频。
+- 模型页与参考音色页均提供「自动扫描」按钮：模型页支持递归发现模型包；参考音色页自动扫描候选音频文件并弹出勾选对话框，用户可选择要复制（或经 `ffmpeg` 转码）添加到程序 `voice-library/` 目录的文件；audio.cpp 后端要求所选参考音频目录根目录下直接包含 `.wav` 文件（仅发现嵌套音频时会在日志中输出配置警告）。
 - 桌面端生成的 `server.json` 写入 `%LOCALAPPDATA%\AudioCppDesktop\`，不再写入 `audio.cpp` 运行根目录，因此 `AUDIOCPP_ROOT` 可以安全指向只读或共享的系统安装目录。
 
 PowerShell 示例：
