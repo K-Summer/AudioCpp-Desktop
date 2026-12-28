@@ -33,8 +33,11 @@ public partial class MainWindow : Window
     private bool _forceExit;
     private bool _isShuttingDown;
     private bool _isTranscribing;
+    private bool _isRestartingServer;
     private bool _initializing = true;
     private string _lastDefaultTestText = string.Empty;
+    private EventWaitHandle? _restoreWindowEvent;
+    private CancellationTokenSource? _restoreListenerCts;
 
     public MainWindow()
     {
@@ -57,6 +60,7 @@ public partial class MainWindow : Window
         LoadSettings();
         L10n.SetLanguage(_settings.Language);
         InitTrayIcon();
+        StartSingleInstanceRestoreListener();
         ApplySettingsToUi();
         ApplyLanguage();
         _initializing = false;
@@ -219,11 +223,51 @@ public partial class MainWindow : Window
         }
     }
 
+    private void StartSingleInstanceRestoreListener()
+    {
+        try
+        {
+            _restoreWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, App.RestoreWindowEventName);
+            _restoreListenerCts = new CancellationTokenSource();
+            var waitHandles = new WaitHandle[] { _restoreWindowEvent, _restoreListenerCts.Token.WaitHandle };
+            var listenerThread = new Thread(() =>
+            {
+                try
+                {
+                    while (WaitHandle.WaitAny(waitHandles) == 0)
+                    {
+                        if (_isShuttingDown) break;
+                        Dispatcher.BeginInvoke(RestoreFromTray);
+                    }
+                }
+                catch
+                {
+                    // Ignore wait handle disposal during shutdown
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "SingleInstanceRestoreListener"
+            };
+            listenerThread.Start();
+        }
+        catch
+        {
+            // Non-fatal if wait handle creation fails
+        }
+    }
+
     private void RestoreFromTray()
     {
         Show();
-        WindowState = WindowState.Normal;
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Topmost = true;
         Activate();
+        Topmost = false;
+        Focus();
     }
 
     private void ExitCompletely()
@@ -231,6 +275,12 @@ public partial class MainWindow : Window
         if (_isShuttingDown) return;
         _isShuttingDown = true;
         _forceExit = true;
+
+        try { _restoreListenerCts?.Cancel(); } catch { }
+        try { _restoreWindowEvent?.Dispose(); } catch { }
+        try { _restoreListenerCts?.Dispose(); } catch { }
+        _restoreWindowEvent = null;
+        _restoreListenerCts = null;
 
         foreach (var cts in _downloadTokens.Values)
         {
@@ -317,15 +367,10 @@ public partial class MainWindow : Window
         if (CmbDownloadSource.SelectedItem is ComboBoxItem di && di.Tag is string dl) _settings.DownloadSource = dl;
         if (int.TryParse(TxtPort.Text.Trim(), out var port) && port is >= 1024 and <= 65535) _settings.Port = port;
         if (int.TryParse(TxtMaxModels.Text.Trim(), out var maxM) && maxM is >= 1 and <= 8) _settings.MaxLoadedModels = maxM;
-        var prevCrossLingual = _settings.CrossLingualMode;
         _settings.CrossLingualMode = ChkCrossLingual.IsChecked == true;
         _settings.MinimizeToTrayOnClose = ChkMinimizeToTray.IsChecked == true;
         UpdateLanUrlBox();
         SaveSettings();
-        if (prevCrossLingual != _settings.CrossLingualMode && _server.IsRunning)
-        {
-            AppendLog(L10n.Get("msg.restart_for_cross_lingual"));
-        }
     }
 
     private void UpdateLanUrlBox()
@@ -424,6 +469,47 @@ public partial class MainWindow : Window
 
     private void SettingsInput_Changed(object sender, RoutedEventArgs e) => ReadSettingsFromUi();
     private void SettingsInput_LostFocus(object sender, RoutedEventArgs e) => ReadSettingsFromUi();
+
+    private async void CrossLingual_Click(object sender, RoutedEventArgs e)
+    {
+        if (_initializing) return;
+        var prev = _settings.CrossLingualMode;
+        ReadSettingsFromUi();
+        if (prev == _settings.CrossLingualMode || !_server.IsRunning || _isRestartingServer)
+        {
+            return;
+        }
+
+        _isRestartingServer = true;
+        ChkCrossLingual.IsEnabled = false;
+        BtnStart.IsEnabled = false;
+        BtnStop.IsEnabled = false;
+        BtnTestSpeak.IsEnabled = false;
+        try
+        {
+            AppendLog(L10n.Get("msg.restarting_for_cross_lingual"));
+            StatusText.Text = L10n.Get("status.starting");
+            StatusText.Foreground = (System.Windows.Media.Brush)FindResource("AccentAmber");
+            StatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 243, 199));
+
+            _server.Stop(silent: true);
+            await Task.Delay(250);
+
+            var ok = await _server.StartAsync(_settings.PortableRootDir, ActiveModelsDir, ActiveVoiceDir, _settings);
+            UpdateRunningUi(_server.IsRunning);
+            if (!ok && !_server.IsRunning)
+            {
+                System.Windows.MessageBox.Show(L10n.Get("msg.start_failed_body"), L10n.Get("msg.start_failed_title"), MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+        finally
+        {
+            _isRestartingServer = false;
+            ChkCrossLingual.IsEnabled = true;
+            BtnTestSpeak.IsEnabled = true;
+            UpdateRunningUi(_server.IsRunning);
+        }
+    }
 
     private void BrowseRoot_Click(object sender, RoutedEventArgs e)
     {

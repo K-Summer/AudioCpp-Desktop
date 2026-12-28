@@ -180,9 +180,29 @@ public sealed class ServerManager : IDisposable
         return configPath;
     }
 
+    public static bool IsTcpPortInUse(int port)
+    {
+        try
+        {
+            return IPGlobalProperties.GetIPGlobalProperties()
+                .GetActiveTcpListeners()
+                .Any(ep => ep.Port == port);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task<bool> StartAsync(string portableRoot, string modelsDir, string voiceDir, GuiSettings settings, CancellationToken ct = default)
     {
         if (IsRunning) return true;
+
+        if (IsTcpPortInUse(settings.Port))
+        {
+            LogReceived?.Invoke($"[ERROR] 端口 {settings.Port} 已被其他进程占用，请先关闭占用该端口的程序或在设置中更换监听端口。");
+            return false;
+        }
 
         var exePath = Path.Combine(portableRoot, "bin", "audiocpp_server.exe");
         if (!File.Exists(exePath))

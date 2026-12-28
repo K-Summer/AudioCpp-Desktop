@@ -115,7 +115,7 @@
                                     </StackPanel>
 
                                     <CheckBox x:Name="ChkCrossLingual" Grid.Row="3" Grid.ColumnSpan="2" Content="跨语种克隆模式（去口音，支持 Qwen3 / CosyVoice 3）"
-                                              IsChecked="False" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" Click="SettingsInput_Changed"/>
+                                              IsChecked="False" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" Click="CrossLingual_Click"/>
 
                                     <CheckBox x:Name="ChkMinimizeToTray" Grid.Row="4" Grid.ColumnSpan="2" Content="关闭窗口时最小化到系统托盘（服务继续在后台运行）"
                                               IsChecked="True" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" Click="SettingsInput_Changed"/>

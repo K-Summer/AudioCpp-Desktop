@@ -22,7 +22,7 @@
   "server.max_models": "Max Loaded Models:",
   "server.max_models_hint": "(Recommended: 1 to auto-free VRAM)",
   "server.cross_lingual": "Cross-Lingual Clone Mode (reduce accent bleed, Qwen3 / CosyVoice 3)",
-  "server.cross_lingual_tip": "When enabled: Qwen3-TTS uses x_vector_only_mode (removes source-language accent bleed and makes reference transcript optional); CosyVoice 3 uses the cross_lingual template; IndexTTS 2.5 / VoxCPM 2 work natively. Keep off for maximum same-language prosody fidelity. Restart server to apply.",
+  "server.cross_lingual_tip": "When enabled: Qwen3-TTS uses x_vector_only_mode (removes source-language accent bleed and makes reference transcript optional); CosyVoice 3 uses the cross_lingual template; IndexTTS 2.5 / VoxCPM 2 work natively. Keep off for maximum same-language prosody fidelity. Toggling while running automatically reloads the server.",
   "server.minimize_tray": "Minimize to system tray on close (keep server running)",
   "api.title": "OpenAI-Compatible API (Open WebUI / Legado / CloneTTS / etc.)",
   "api.lan_url": "LAN URL:",
@@ -122,6 +122,6 @@
   "msg.asr_start_server": "Please click 'Start Server' first (restart the server if you just downloaded the ASR model).",
   "msg.asr_failed_title": "ASR Failed",
   "msg.asr_failed_body": "Transcription failed: {0}\n(If you just downloaded the ASR model, restart the server first.)",
-  "msg.restart_for_cross_lingual": "[INFO] Cross-Lingual Clone Mode changed. Please stop and restart the server to apply.",
+  "msg.restarting_for_cross_lingual": "[INFO] Cross-Lingual Clone Mode changed — automatically reloading server config...",
   "msg.play_failed": "Playback Error"
 }

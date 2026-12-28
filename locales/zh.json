@@ -22,7 +22,7 @@
   "server.max_models": "最大常驻模型：",
   "server.max_models_hint": "（建议 1，切换大模型自动释放显存）",
   "server.cross_lingual": "跨语种克隆模式（去口音，支持 Qwen3 / CosyVoice 3）",
-  "server.cross_lingual_tip": "开启后：Qwen3-TTS 切换为纯声纹向量模式（x_vector_only_mode，跨语种去口音且免填参考文本）；CosyVoice 3 切换为 cross_lingual 模板；IndexTTS 2.5 / VoxCPM 2 原生支持不受影响。同语种追求极致语气还原建议关闭。修改后重启服务生效。",
+  "server.cross_lingual_tip": "开启后：Qwen3-TTS 切换为纯声纹向量模式（x_vector_only_mode，跨语种去口音且免填参考文本）；CosyVoice 3 切换为 cross_lingual 模板；IndexTTS 2.5 / VoxCPM 2 原生支持不受影响。同语种追求极致语气还原建议关闭。服务运行中切换会自动重新应用配置立即生效。",
   "server.minimize_tray": "关闭窗口时最小化到系统托盘（服务继续在后台运行）",
   "api.title": "OpenAI 兼容 API 接入（适用于 Open WebUI / Legado / CloneTTS 等）",
   "api.lan_url": "局域网地址：",
@@ -122,6 +122,6 @@
   "msg.asr_start_server": "请先点击右上角「▶ 启动服务」（如果刚下载完 ASR 模型，请先重启一次服务使其加载）。",
   "msg.asr_failed_title": "识别失败",
   "msg.asr_failed_body": "语音识别失败：{0}\n（如刚下载 ASR 模型，请先停止并重新启动服务）",
-  "msg.restart_for_cross_lingual": "[INFO] 已切换「跨语种克隆模式」，请点击停止并重新启动服务使其生效。",
+  "msg.restarting_for_cross_lingual": "[INFO] 已切换「跨语种克隆模式」，正在自动重载服务配置使其立即生效...",
   "msg.play_failed": "播放失败"
 }
