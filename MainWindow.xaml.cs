@@ -79,6 +79,13 @@ public partial class MainWindow : Window
     private LogLevel _minLogLevel = LogLevel.Info;
     private const int MaxLogEntries = 2000;
 
+    // 轻量模式：窗口最小化或隐藏至托盘时释放日志文档、表格数据源等界面资源，恢复显示时重建
+    private bool _lightweight;
+    private int _lightweightVersion;
+    private readonly Dictionary<DataGrid, (double Horizontal, double Vertical)> _lightweightScrollOffsets = [];
+    private readonly Dictionary<DataGrid, (DataGridColumn Column, ListSortDirection Direction)> _lightweightSortColumns = [];
+    private int _lightweightVoicesSelection = -1;
+
     // 日志级别配色：深色日志面板上的级别徽标、左侧色条与正文颜色
     private static readonly SolidColorBrush LogTimestampBrush = CreateLogBrush(0x64, 0x74, 0x8B);
     private static readonly SolidColorBrush LogDebugAccentBrush = CreateLogBrush(0x94, 0xA3, 0xB8);
@@ -102,6 +109,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         InitTouchInteraction();
+        StateChanged += Window_StateChanged;
+        IsVisibleChanged += Window_IsVisibleChanged;
         // 为内置推荐 / TTS / ASR 三个列表分别创建视图，并绑定到各自 DataGrid
         _recommendedCatalogView = new ListCollectionView(_catalog);
         _ttsCatalogView = new ListCollectionView(_catalog);
@@ -112,6 +121,8 @@ public partial class MainWindow : Window
         UpdateReferenceFilterAvailability();
         InstalledModelChips.ItemsSource = _installedModels;
         VoicesGrid.ItemsSource = _voices;
+        // 只读日志无需撤销栈，避免 RichTextBox 保留已移除段落的引用
+        TxtLogs.IsUndoEnabled = false;
         // 切换回服务页时自动滚动到最新日志
         TxtLogs.IsVisibleChanged += (_, _) =>
         {
@@ -135,6 +146,7 @@ public partial class MainWindow : Window
         InitTrayIcon();
         ApplySettingsToUi();
         ApplyLanguage();
+        RestoreWindowState();
         ApplyResponsiveLayout(Width, Height);
         _initializing = false;
 
@@ -155,7 +167,12 @@ public partial class MainWindow : Window
         {
             AppendLog(L10n.Format("msg.voice_dir_from_env", envVoiceDir));
         }
-        Loaded += async (_, _) => await RefreshCatalogAsync(force: false);
+        Loaded += async (_, _) =>
+        {
+            // 启动时若恢复了最小化状态，直接进入轻量模式
+            if (WindowState == WindowState.Minimized) EnterLightweightMode();
+            await RefreshCatalogAsync(force: false);
+        };
     }
 
     private void InitTrayIcon()
@@ -354,6 +371,8 @@ public partial class MainWindow : Window
         foreach (var entry in _catalog) entry.NotifyLanguageChanged();
         UpdateRunningUi(_server.IsRunning);
         RefreshWorkspaceState();
+        RefreshPanelSummaries();
+        ApplyPanelState();
         ApplyCatalogFilter();
     }
 
@@ -380,6 +399,8 @@ public partial class MainWindow : Window
     /// </summary>
     public void ActivateFromOtherInstance()
     {
+        // 先重建被轻量模式释放的界面内容，再显示窗口，避免出现空白闪烁
+        ExitLightweightMode();
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         ShowInTaskbar = true;
@@ -393,6 +414,7 @@ public partial class MainWindow : Window
     private void ExitCompletely()
     {
         if (_isShuttingDown) return;
+        SaveWindowState();
         _isShuttingDown = true;
         _forceExit = true;
 
@@ -416,17 +438,289 @@ public partial class MainWindow : Window
     {
         if (!_forceExit && _settings.MinimizeToTrayOnClose)
         {
+            // 关闭到托盘前同样保存当前窗口状态，确保真正退出或下次启动能恢复
+            SaveWindowState();
             e.Cancel = true;
             Hide();
+            EnterLightweightMode();
             _trayIcon?.ShowBalloonTip(2000, L10n.Get("app.name"), L10n.Get("tray.minimized_tip"), Forms.ToolTipIcon.Info);
             return;
         }
         ExitCompletely();
     }
 
+    private void RestoreWindowState()
+    {
+        var savedWidth = _settings.WindowWidth;
+        var savedHeight = _settings.WindowHeight;
+        var hasValidSize = savedWidth is double w && savedHeight is double h
+            && double.IsFinite(w) && double.IsFinite(h) && w >= MinWidth && h >= MinHeight;
+        if (!hasValidSize)
+        {
+            // 首次启动或历史尺寸无效：保持 XAML 默认尺寸与 CenterScreen 位置
+            return;
+        }
+
+        var virtualLeft = SystemParameters.VirtualScreenLeft;
+        var virtualTop = SystemParameters.VirtualScreenTop;
+        var virtualWidth = SystemParameters.VirtualScreenWidth;
+        var virtualHeight = SystemParameters.VirtualScreenHeight;
+        var width = savedWidth!.Value;
+        var height = savedHeight!.Value;
+        if (double.IsFinite(virtualWidth) && virtualWidth > 0 && double.IsFinite(virtualHeight) && virtualHeight > 0)
+        {
+            // 分辨率降低或显示器变化时，限制窗口不超出当前虚拟屏幕尺寸
+            width = Math.Min(width, Math.Max(MinWidth, virtualWidth));
+            height = Math.Min(height, Math.Max(MinHeight, virtualHeight));
+        }
+        Width = width;
+        Height = height;
+
+        var left = _settings.WindowLeft;
+        var top = _settings.WindowTop;
+        if (left is double l && top is double t && double.IsFinite(l) && double.IsFinite(t)
+            && double.IsFinite(virtualWidth) && virtualWidth > 0 && double.IsFinite(virtualHeight) && virtualHeight > 0)
+        {
+            // 历史位置需与当前桌面有足够可见交集，避免多显示器拔除后窗口出现在屏幕外
+            var savedRect = new Rect(l, t, width, height);
+            var virtualRect = new Rect(virtualLeft, virtualTop, virtualWidth, virtualHeight);
+            var visible = Rect.Intersect(savedRect, virtualRect);
+            if (!visible.IsEmpty && visible.Width >= 80 && visible.Height >= 40)
+            {
+                l = Math.Clamp(l, virtualLeft, Math.Max(virtualLeft, virtualLeft + virtualWidth - width));
+                t = Math.Clamp(t, virtualTop, Math.Max(virtualTop, virtualTop + virtualHeight - height));
+                Left = l;
+                Top = t;
+                WindowStartupLocation = WindowStartupLocation.Manual;
+            }
+        }
+
+        if (Enum.TryParse<WindowState>(_settings.WindowState, ignoreCase: true, out var savedState))
+        {
+            WindowState = savedState switch
+            {
+                WindowState.Maximized => WindowState.Maximized,
+                WindowState.Minimized => WindowState.Minimized,
+                _ => WindowState.Normal
+            };
+        }
+    }
+
+    private void SaveWindowState()
+    {
+        if (!IsLoaded) return;
+        try
+        {
+            // 最大化/最小化时保存正常还原区域，确保从这两种状态关闭后仍保留原窗口大小和位置
+            var bounds = WindowState == WindowState.Normal
+                ? new Rect(Left, Top, ActualWidth, ActualHeight)
+                : RestoreBounds;
+            if (bounds.IsEmpty || !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height)
+                || bounds.Width < 1 || bounds.Height < 1)
+            {
+                return;
+            }
+            _settings.WindowLeft = bounds.Left;
+            _settings.WindowTop = bounds.Top;
+            _settings.WindowWidth = bounds.Width;
+            _settings.WindowHeight = bounds.Height;
+            _settings.WindowState = WindowState switch
+            {
+                WindowState.Maximized => "Maximized",
+                WindowState.Minimized => "Minimized",
+                _ => "Normal"
+            };
+            SaveSettings();
+        }
+        catch
+        {
+            // 窗口状态保存失败不应影响正常退出
+        }
+    }
+
     private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         ApplyResponsiveLayout(e.NewSize.Width, e.NewSize.Height);
+    }
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        if (!IsLoaded) return;
+        if (WindowState == WindowState.Minimized)
+        {
+            if (IsVisible) EnterLightweightMode();
+        }
+        else if (IsVisible)
+        {
+            ExitLightweightMode();
+        }
+    }
+
+    private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        // 仅响应主窗口自身可见性变化，忽略子元素可见性事件冒泡
+        if (!ReferenceEquals(sender, this)) return;
+        if (!IsLoaded) return;
+        if (IsVisible) ExitLightweightMode();
+        else EnterLightweightMode();
+    }
+
+    // 轻量模式：释放日志文档、表格数据源等界面资源，后台服务/下载/托盘保持不变
+    private void EnterLightweightMode()
+    {
+        if (_lightweight || _isShuttingDown) return;
+        _lightweight = true;
+        _lightweightVersion++;
+
+        _touchCursorRestoreTimer.Stop();
+        _activeTouchIds.Clear();
+        ReleaseTouchCursor();
+        _logScrollPending = false;
+
+        // 提交进行中的音色文本编辑，避免卸载表格数据源时丢失未提交内容
+        try
+        {
+            VoicesGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+            VoicesGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        }
+        catch
+        {
+            // 没有进行中的编辑时忽略
+        }
+
+        CaptureGridContext(ModelGridRec);
+        CaptureGridContext(ModelGridTts);
+        CaptureGridContext(ModelGridAsr);
+        CaptureGridContext(VoicesGrid);
+        _lightweightVoicesSelection = VoicesGrid.SelectedIndex;
+
+        // 释放界面数据源与日志文档，让行容器、文本布局对象等可被回收
+        ModelGridRec.ItemsSource = null;
+        ModelGridTts.ItemsSource = null;
+        ModelGridAsr.ItemsSource = null;
+        VoicesGrid.ItemsSource = null;
+        InstalledModelChips.ItemsSource = null;
+        TxtLogs.Document = CreateLogDocument();
+
+        ScheduleLightweightTrim();
+    }
+
+    // 退出轻量模式：重建被释放的界面数据源与日志文档，并恢复滚动位置、排序标记等上下文
+    private void ExitLightweightMode()
+    {
+        if (!_lightweight) return;
+        _lightweight = false;
+        _lightweightVersion++;
+
+        InstalledModelChips.ItemsSource = _installedModels;
+        ModelGridRec.ItemsSource = _recommendedCatalogView;
+        ModelGridTts.ItemsSource = _ttsCatalogView;
+        ModelGridAsr.ItemsSource = _asrCatalogView;
+        VoicesGrid.ItemsSource = _voices;
+        if (_lightweightVoicesSelection >= 0 && _lightweightVoicesSelection < _voices.Count)
+        {
+            VoicesGrid.SelectedIndex = _lightweightVoicesSelection;
+        }
+        _lightweightVoicesSelection = -1;
+
+        RestoreGridContext();
+        RebuildLogDocument();
+    }
+
+    private void CaptureGridContext(DataGrid grid)
+    {
+        if (grid.ItemsSource is null) return;
+        // 记录当前排序列，重新绑定数据源后恢复排序箭头
+        foreach (var column in grid.Columns)
+        {
+            if (column.SortDirection is { } direction)
+            {
+                _lightweightSortColumns[grid] = (column, direction);
+                break;
+            }
+        }
+        if (FindGridScrollViewer(grid) is { } viewer
+            && (viewer.HorizontalOffset > 0 || viewer.VerticalOffset > 0))
+        {
+            _lightweightScrollOffsets[grid] = (viewer.HorizontalOffset, viewer.VerticalOffset);
+        }
+    }
+
+    private void RestoreGridContext()
+    {
+        foreach (var (grid, sort) in _lightweightSortColumns)
+        {
+            sort.Column.SortDirection = sort.Direction;
+        }
+        _lightweightSortColumns.Clear();
+
+        if (_lightweightScrollOffsets.Count == 0) return;
+        var saved = new Dictionary<DataGrid, (double Horizontal, double Vertical)>(_lightweightScrollOffsets);
+        _lightweightScrollOffsets.Clear();
+        // 等待数据源重新生成行容器后再恢复滚动位置
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (_lightweight) return;
+            foreach (var (grid, offset) in saved)
+            {
+                grid.UpdateLayout();
+                if (FindGridScrollViewer(grid) is not { } viewer) continue;
+                if (offset.Horizontal > 0) viewer.ScrollToHorizontalOffset(offset.Horizontal);
+                if (offset.Vertical > 0) viewer.ScrollToVerticalOffset(offset.Vertical);
+            }
+        }));
+    }
+
+    private static ScrollViewer? FindGridScrollViewer(DataGrid grid)
+    {
+        grid.ApplyTemplate();
+        return grid.Template?.FindName("DG_ScrollViewer", grid) as ScrollViewer;
+    }
+
+    private static FlowDocument CreateLogDocument() => new()
+    {
+        PagePadding = new Thickness(0),
+        FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+        FontSize = 12
+    };
+
+    private void RebuildLogDocument()
+    {
+        // 在脱离 RichTextBox 的新文档上批量构建，再一次性替换，减少恢复显示时的布局开销
+        var document = CreateLogDocument();
+        foreach (var entry in _logEntries)
+        {
+            if (entry.Level < _minLogLevel) continue;
+            document.Blocks.Add(BuildLogParagraph(entry));
+        }
+        TxtLogs.Document = document;
+        ScrollLogsToEnd();
+    }
+
+    private void ScheduleLightweightTrim()
+    {
+        var version = _lightweightVersion;
+        _ = TrimLightweightMemoryAsync(version);
+    }
+
+    private async Task TrimLightweightMemoryAsync(int version)
+    {
+        try
+        {
+            // 等待最小化/隐藏过渡结束后再回收，避免过渡期间触发 GC 造成卡顿
+            await Task.Delay(500);
+            if (_isShuttingDown || !_lightweight || version != _lightweightVersion) return;
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            if (_isShuttingDown || !_lightweight || version != _lightweightVersion) return;
+            using var process = Process.GetCurrentProcess();
+            EmptyWorkingSet(process.Handle);
+        }
+        catch
+        {
+            // 内存回收失败不影响轻量模式与后台功能
+        }
     }
 
     private void InitTouchInteraction()
@@ -491,6 +785,10 @@ public partial class MainWindow : Window
     private static partial IntPtr LoadCursor(IntPtr hInstance, int lpCursorName);
 
     private const int IdcArrow = 32512;
+
+    [LibraryImport("psapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool EmptyWorkingSet(IntPtr hProcess);
 
     private void Window_PreviewTouchDown(object? sender, System.Windows.Input.TouchEventArgs e)
     {
@@ -740,6 +1038,107 @@ public partial class MainWindow : Window
             TxtLanUrlIpv6.Text = string.Empty;
             TxtLanUrlIpv6.ToolTip = null;
             LanIpv6Row.Visibility = Visibility.Collapsed;
+        }
+        RefreshPanelSummaries();
+    }
+
+    // 点击面板标题栏/箭头切换对应面板的展开与收起状态，并持久化到设置文件
+    private void PanelHeaderToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (FindName("TglServerSettings") is System.Windows.Controls.Primitives.ToggleButton tglServer
+            && ReferenceEquals(sender, tglServer))
+        {
+            _settings.ServerSettingsPanelCollapsed = tglServer.IsChecked != true;
+        }
+        else if (FindName("TglPhoneConnect") is System.Windows.Controls.Primitives.ToggleButton tglApi
+            && ReferenceEquals(sender, tglApi))
+        {
+            _settings.ApiPanelCollapsed = tglApi.IsChecked != true;
+        }
+        else
+        {
+            return;
+        }
+        RefreshPanelSummaries();
+        ApplyPanelState();
+        SaveSettings();
+    }
+
+    // 应用两个可折叠面板的状态：内容显隐、摘要显示、箭头方向与提示文案
+    private void ApplyPanelState()
+    {
+        // 通过 FindName 获取 XAML 中的命名元素，避免依赖设计器/旧增量生成的字段
+        var serverCollapsed = _settings.ServerSettingsPanelCollapsed;
+        if (FindName("TglServerSettings") is System.Windows.Controls.Primitives.ToggleButton tglServer)
+        {
+            tglServer.IsChecked = !serverCollapsed;
+            tglServer.ToolTip = L10n.Get(serverCollapsed ? "panel.expand" : "panel.collapse");
+        }
+        if (FindName("PnlServerSettingsContent") is UIElement pnlServerContent)
+        {
+            pnlServerContent.Visibility = serverCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (FindName("TxtServerSettingsSummary") is TextBlock txtServerSummary)
+        {
+            txtServerSummary.Visibility = serverCollapsed ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (FindName("PthServerSettingsChevron") is System.Windows.Shapes.Path pthServerChevron)
+        {
+            SetChevronExpanded(pthServerChevron, !serverCollapsed);
+        }
+
+        var apiCollapsed = _settings.ApiPanelCollapsed;
+        if (FindName("TglPhoneConnect") is System.Windows.Controls.Primitives.ToggleButton tglApi)
+        {
+            tglApi.IsChecked = !apiCollapsed;
+            tglApi.ToolTip = L10n.Get(apiCollapsed ? "panel.expand" : "panel.collapse");
+        }
+        if (FindName("PnlPhoneConnectContent") is UIElement pnlApiContent)
+        {
+            pnlApiContent.Visibility = apiCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (FindName("TxtPhoneConnectSummary") is TextBlock txtApiSummary)
+        {
+            txtApiSummary.Visibility = apiCollapsed ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (FindName("PthPhoneConnectChevron") is System.Windows.Shapes.Path pthApiChevron)
+        {
+            SetChevronExpanded(pthApiChevron, !apiCollapsed);
+        }
+    }
+
+    // 折叠箭头：展开时朝下（90°），折叠时朝右（0°）
+    private static void SetChevronExpanded(System.Windows.Shapes.Path chevron, bool expanded)
+    {
+        if (chevron.RenderTransform is RotateTransform rotate)
+        {
+            rotate.Angle = expanded ? 90d : 0d;
+        }
+    }
+
+    // 刷新折叠后显示的摘要：服务参数摘要与 OpenAI 兼容接入摘要
+    private void RefreshPanelSummaries()
+    {
+        var backend = string.Equals(_settings.Backend, "cpu", StringComparison.OrdinalIgnoreCase) ? "CPU" : "CUDA";
+        var maxTts = ServerManager.ResolveMaxLoadedTts(_settings);
+        var maxAsr = ServerManager.ResolveMaxLoadedAsr(_settings);
+        var idleMinutes = ServerManager.ResolveIdleUnloadMinutes(_settings);
+        var ttsText = maxTts > 0 ? maxTts.ToString() : L10n.Get("panel.unlimited");
+        var asrText = maxAsr > 0 ? maxAsr.ToString() : L10n.Get("panel.unlimited");
+        var idleText = idleMinutes > 0
+            ? L10n.Format("server.summary_minutes", idleMinutes)
+            : L10n.Get("server.summary_never");
+        if (FindName("TxtServerSettingsSummary") is TextBlock txtServerSummary)
+        {
+            txtServerSummary.Text = L10n.Format("server.summary", backend, _settings.Port, ttsText, asrText, idleText);
+        }
+
+        var endpoint = string.IsNullOrWhiteSpace(TxtLanUrl.Text)
+            ? ServerManager.FormatHttpUrl(ServerManager.GetLanIpAddress(), _settings.Port)
+            : TxtLanUrl.Text;
+        if (FindName("TxtPhoneConnectSummary") is TextBlock txtApiSummary)
+        {
+            txtApiSummary.Text = L10n.Format("api.summary", endpoint, _installedModels.Count);
         }
     }
 
@@ -1173,9 +1572,12 @@ public partial class MainWindow : Window
         {
             // 超出历史上限时截断前一半并整体重建，保证筛选与文档内容一致
             _logEntries.RemoveRange(0, MaxLogEntries / 2);
-            RenderLogs();
+            if (!_lightweight) RenderLogs();
+            return;
         }
-        else if (level >= _minLogLevel)
+        // 轻量模式下仅累积日志数据，恢复显示时统一重建文档
+        if (_lightweight) return;
+        if (level >= _minLogLevel)
         {
             TxtLogs.Document.Blocks.Add(BuildLogParagraph(entry));
         }
@@ -1198,7 +1600,7 @@ public partial class MainWindow : Window
 
     private void RenderLogs()
     {
-        if (TxtLogs.Document is null) return;
+        if (_lightweight || TxtLogs.Document is null) return;
         TxtLogs.Document.Blocks.Clear();
         foreach (var entry in _logEntries)
         {
@@ -1253,6 +1655,7 @@ public partial class MainWindow : Window
 
     private void ScrollLogsToEnd()
     {
+        if (_lightweight) return;
         TxtLogs.ScrollToEnd();
         // 追加文本后布局尚未完成时直接滚动可能停留在旧末尾，延后一帧再滚一次保证始终显示最新日志
         if (_logScrollPending) return;
@@ -1260,6 +1663,7 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
         {
             _logScrollPending = false;
+            if (_lightweight) return;
             TxtLogs.ScrollToEnd();
         }));
     }

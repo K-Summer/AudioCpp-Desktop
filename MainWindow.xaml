@@ -117,103 +117,154 @@
                         <!-- Server Settings Card -->
                         <Border x:Name="ServerSettingsCard" Grid.Column="0" Grid.Row="0" Style="{StaticResource CardBorder}">
                             <StackPanel>
-                                <TextBlock x:Name="LblServerSettings" Style="{StaticResource SectionTitle}" Text="服务运行参数" Margin="0,0,0,12"/>
-                                <!-- 服务设置：新增 TTS/ASR 独立常驻上限与空闲卸载时间 -->
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="130"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="38"/>
-                                        <RowDefinition Height="38"/>
-                                        <RowDefinition Height="38"/>
-                                        <RowDefinition Height="38"/>
-                                        <RowDefinition Height="38"/>
-                                        <RowDefinition Height="34"/>
-                                        <RowDefinition Height="34"/>
-                                    </Grid.RowDefinitions>
+                                <ToggleButton x:Name="TglServerSettings" Style="{StaticResource PanelHeaderToggle}" Click="PanelHeaderToggle_Click">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock x:Name="LblServerSettings" Grid.Row="0" Grid.Column="0" Style="{StaticResource SectionTitle}"
+                                                   Text="服务运行参数" VerticalAlignment="Center"/>
+                                        <Path x:Name="PthServerSettingsChevron" Grid.Row="0" Grid.Column="1" Data="M0,0 L4,4 L0,8"
+                                              Stroke="{StaticResource TextSecondary}" StrokeThickness="1.8"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              VerticalAlignment="Center" Margin="10,0,2,0" RenderTransformOrigin="0.5,0.5">
+                                            <Path.RenderTransform>
+                                                <RotateTransform Angle="90"/>
+                                            </Path.RenderTransform>
+                                        </Path>
+                                        <TextBlock x:Name="TxtServerSettingsSummary" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource HintText}"
+                                                   TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
+                                    </Grid>
+                                </ToggleButton>
+                                <Border x:Name="PnlServerSettingsContent" Padding="0,12,0,0">
+                                    <!-- 服务设置：新增 TTS/ASR 独立常驻上限与空闲卸载时间 -->
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="130"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="38"/>
+                                            <RowDefinition Height="38"/>
+                                            <RowDefinition Height="38"/>
+                                            <RowDefinition Height="38"/>
+                                            <RowDefinition Height="38"/>
+                                            <RowDefinition Height="34"/>
+                                            <RowDefinition Height="34"/>
+                                        </Grid.RowDefinitions>
 
-                                    <TextBlock x:Name="LblBackend" Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="推理后端："/>
-                                    <ComboBox x:Name="CmbBackend" Grid.Row="0" Grid.Column="1" Style="{StaticResource InputComboBox}" SelectionChanged="SettingsInput_Changed">
-                                        <ComboBoxItem x:Name="CbiCuda" Content="CUDA 显卡加速（推荐）" Tag="cuda"/>
-                                        <ComboBoxItem x:Name="CbiCpu" Content="CPU 兼容模式" Tag="cpu"/>
-                                    </ComboBox>
+                                        <TextBlock x:Name="LblBackend" Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="推理后端："/>
+                                        <ComboBox x:Name="CmbBackend" Grid.Row="0" Grid.Column="1" Style="{StaticResource InputComboBox}" SelectionChanged="SettingsInput_Changed">
+                                            <ComboBoxItem x:Name="CbiCuda" Content="CUDA 显卡加速（推荐）" Tag="cuda"/>
+                                            <ComboBoxItem x:Name="CbiCpu" Content="CPU 兼容模式" Tag="cpu"/>
+                                        </ComboBox>
 
-                                    <TextBlock x:Name="LblPort" Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="监听端口："/>
-                                    <TextBox x:Name="TxtPort" Grid.Row="1" Grid.Column="1" Style="{StaticResource InputTextBox}" Width="120" HorizontalAlignment="Left" Text="18080" LostFocus="SettingsInput_LostFocus"/>
+                                        <TextBlock x:Name="LblPort" Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="监听端口："/>
+                                        <TextBox x:Name="TxtPort" Grid.Row="1" Grid.Column="1" Style="{StaticResource InputTextBox}" Width="120" HorizontalAlignment="Left" Text="18080" LostFocus="SettingsInput_LostFocus"/>
 
-                                    <TextBlock x:Name="LblMaxTtsModels" Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="TTS 最大常驻："/>
-                                    <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBox x:Name="TxtMaxTtsModels" Width="64" Style="{StaticResource InputTextBox}" Text="1" LostFocus="SettingsInput_LostFocus"/>
-                                        <TextBlock x:Name="LblMaxTtsHint" Style="{StaticResource HintText}" Text="（0=不限，建议 1）" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                                    </StackPanel>
+                                        <TextBlock x:Name="LblMaxTtsModels" Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="TTS 最大常驻："/>
+                                        <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBox x:Name="TxtMaxTtsModels" Width="64" Style="{StaticResource InputTextBox}" Text="1" LostFocus="SettingsInput_LostFocus"/>
+                                            <TextBlock x:Name="LblMaxTtsHint" Style="{StaticResource HintText}" Text="（0=不限，建议 1）" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        </StackPanel>
 
-                                    <TextBlock x:Name="LblMaxAsrModels" Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="ASR 最大常驻："/>
-                                    <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBox x:Name="TxtMaxAsrModels" Width="64" Style="{StaticResource InputTextBox}" Text="1" LostFocus="SettingsInput_LostFocus"/>
-                                        <TextBlock x:Name="LblMaxAsrHint" Style="{StaticResource HintText}" Text="（0=不限，建议 1）" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                                    </StackPanel>
+                                        <TextBlock x:Name="LblMaxAsrModels" Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="ASR 最大常驻："/>
+                                        <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBox x:Name="TxtMaxAsrModels" Width="64" Style="{StaticResource InputTextBox}" Text="1" LostFocus="SettingsInput_LostFocus"/>
+                                            <TextBlock x:Name="LblMaxAsrHint" Style="{StaticResource HintText}" Text="（0=不限，建议 1）" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        </StackPanel>
 
-                                    <TextBlock x:Name="LblIdleUnload" Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="空闲卸载(分钟)："/>
-                                    <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBox x:Name="TxtIdleUnloadMinutes" Width="64" Style="{StaticResource InputTextBox}" Text="5" LostFocus="SettingsInput_LostFocus"/>
-                                        <TextBlock x:Name="LblIdleUnloadHint" Style="{StaticResource HintText}" Text="（空闲后释放显存，0=不卸载）" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                                    </StackPanel>
+                                        <TextBlock x:Name="LblIdleUnload" Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="空闲卸载(分钟)："/>
+                                        <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBox x:Name="TxtIdleUnloadMinutes" Width="64" Style="{StaticResource InputTextBox}" Text="5" LostFocus="SettingsInput_LostFocus"/>
+                                            <TextBlock x:Name="LblIdleUnloadHint" Style="{StaticResource HintText}" Text="（空闲后释放显存，0=不卸载）" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        </StackPanel>
 
-                                    <CheckBox x:Name="ChkCrossLingual" Grid.Row="5" Grid.ColumnSpan="2" Content="跨语种克隆模式（去口音，支持 Qwen3 / CosyVoice 3）"
-                                              IsChecked="False" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" Click="CrossLingual_Click"/>
+                                        <CheckBox x:Name="ChkCrossLingual" Grid.Row="5" Grid.ColumnSpan="2" Content="跨语种克隆模式（去口音，支持 Qwen3 / CosyVoice 3）"
+                                                  IsChecked="False" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" Click="CrossLingual_Click"/>
 
-                                    <CheckBox x:Name="ChkMinimizeToTray" Grid.Row="6" Grid.ColumnSpan="2" Content="关闭窗口时最小化到系统托盘（服务继续在后台运行）"
-                                              IsChecked="True" VerticalAlignment="Center" Click="SettingsInput_Changed"/>
-                                </Grid>
+                                        <CheckBox x:Name="ChkMinimizeToTray" Grid.Row="6" Grid.ColumnSpan="2" Content="关闭窗口时最小化到系统托盘（服务继续在后台运行）"
+                                                  IsChecked="True" VerticalAlignment="Center" Click="SettingsInput_Changed"/>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
 
                         <!-- Phone Connection Card -->
                         <Border x:Name="PhoneConnectCard" Grid.Column="2" Grid.Row="0" Style="{StaticResource CardBorder}">
                             <StackPanel>
-                                <TextBlock x:Name="LblPhoneConnect" Style="{StaticResource SectionTitle}" Text="CloneTTS 手机端接入信息（OpenAI 兼容模式）" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <ToggleButton x:Name="TglPhoneConnect" Style="{StaticResource PanelHeaderToggle}" Click="PanelHeaderToggle_Click">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock x:Name="LblPhoneConnect" Grid.Row="0" Grid.Column="0" Style="{StaticResource SectionTitle}"
+                                                   Text="CloneTTS 手机端接入信息（OpenAI 兼容模式）" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                        <Path x:Name="PthPhoneConnectChevron" Grid.Row="0" Grid.Column="1" Data="M0,0 L4,4 L0,8"
+                                              Stroke="{StaticResource TextSecondary}" StrokeThickness="1.8"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              VerticalAlignment="Center" Margin="10,0,2,0" RenderTransformOrigin="0.5,0.5">
+                                            <Path.RenderTransform>
+                                                <RotateTransform Angle="90"/>
+                                            </Path.RenderTransform>
+                                        </Path>
+                                        <TextBlock x:Name="TxtPhoneConnectSummary" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource HintText}"
+                                                   TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
+                                    </Grid>
+                                </ToggleButton>
+                                <Border x:Name="PnlPhoneConnectContent" Padding="0,12,0,0">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="95"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="LblLanUrl" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="局域网地址："/>
+                                            <TextBox x:Name="TxtLanUrl" Grid.Column="1" Style="{StaticResource InputTextBox}" IsReadOnly="True" FontFamily="Consolas"/>
+                                            <Button x:Name="BtnCopyLanUrl" Grid.Column="2" Content="复制地址" Style="{StaticResource SmallButton}" Margin="8,0,0,0" Padding="10,5" Click="CopyLanUrl_Click"/>
+                                        </Grid>
 
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="95"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="LblLanUrl" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="局域网地址："/>
-                                    <TextBox x:Name="TxtLanUrl" Grid.Column="1" Style="{StaticResource InputTextBox}" IsReadOnly="True" FontFamily="Consolas"/>
-                                    <Button x:Name="BtnCopyLanUrl" Grid.Column="2" Content="复制地址" Style="{StaticResource SmallButton}" Margin="8,0,0,0" Padding="10,5" Click="CopyLanUrl_Click"/>
-                                </Grid>
+                                        <Grid x:Name="LanIpv6Row" Margin="0,0,0,10" Visibility="Collapsed">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="95"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="LblLanUrlIpv6" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="IPv6 地址："/>
+                                            <TextBox x:Name="TxtLanUrlIpv6" Grid.Column="1" Style="{StaticResource InputTextBox}" IsReadOnly="True" FontFamily="Consolas"/>
+                                            <Button x:Name="BtnCopyLanUrlIpv6" Grid.Column="2" Content="复制地址" Style="{StaticResource SmallButton}" Margin="8,0,0,0" Padding="10,5" Click="CopyLanUrlIpv6_Click"/>
+                                        </Grid>
 
-                                <Grid x:Name="LanIpv6Row" Margin="0,0,0,10" Visibility="Collapsed">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="95"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="LblLanUrlIpv6" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="IPv6 地址："/>
-                                    <TextBox x:Name="TxtLanUrlIpv6" Grid.Column="1" Style="{StaticResource InputTextBox}" IsReadOnly="True" FontFamily="Consolas"/>
-                                    <Button x:Name="BtnCopyLanUrlIpv6" Grid.Column="2" Content="复制地址" Style="{StaticResource SmallButton}" Margin="8,0,0,0" Padding="10,5" Click="CopyLanUrlIpv6_Click"/>
-                                </Grid>
-
-                                <TextBlock x:Name="LblModelChipsHint" Style="{StaticResource HintText}" Text="已识别模型 ID（点击任意标签可直接复制填入手机端「模型」栏）：" Margin="0,2,0,8"/>
-                                <ItemsControl x:Name="InstalledModelChips">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel/>
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Button Content="{Binding Id}" Tag="{Binding Id}" Style="{StaticResource SmallButton}"
-                                                    Padding="10,5" Margin="0,0,6,6" FontFamily="Consolas"
-                                                    ToolTip="{Binding ChipToolTip}" Click="CopyModelId_Click"/>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <TextBlock x:Name="NoModelsHint" Style="{StaticResource HintText}" Text="当前 models 目录为空，请先切到「模型管理」下载至少一个 GGUF 模型。"
-                                           Foreground="{StaticResource AccentAmber}" Visibility="Collapsed" Margin="0,4,0,0"/>
+                                        <TextBlock x:Name="LblModelChipsHint" Style="{StaticResource HintText}" Text="已识别模型 ID（点击任意标签可直接复制填入手机端「模型」栏）：" Margin="0,2,0,8"/>
+                                        <ItemsControl x:Name="InstalledModelChips">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="{Binding Id}" Tag="{Binding Id}" Style="{StaticResource SmallButton}"
+                                                            Padding="10,5" Margin="0,0,6,6" FontFamily="Consolas"
+                                                            ToolTip="{Binding ChipToolTip}" Click="CopyModelId_Click"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock x:Name="NoModelsHint" Style="{StaticResource HintText}" Text="当前 models 目录为空，请先切到「模型管理」下载至少一个 GGUF 模型。"
+                                                   Foreground="{StaticResource AccentAmber}" Visibility="Collapsed" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </Border>
                     </Grid>

@@ -25,6 +25,15 @@ public sealed class GuiSettings
     public string Language { get; set; } = string.Empty;
     // 日志显示的最低级别阈值（Debug/Info/Warn/Error）
     public string LogLevel { get; set; } = "Info";
+    // 窗口状态持久化：关闭时记录正常窗口的尺寸/位置与最大化/最小化状态，下次启动恢复
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
+    public double? WindowLeft { get; set; }
+    public double? WindowTop { get; set; }
+    public string WindowState { get; set; } = string.Empty;
+    // 服务运行参数 / OpenAI 兼容 API 接入面板折叠状态（默认展开，false=展开）
+    public bool ServerSettingsPanelCollapsed { get; set; }
+    public bool ApiPanelCollapsed { get; set; }
 }
 
 public sealed class ModelEntry : INotifyPropertyChanged
