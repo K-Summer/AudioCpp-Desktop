@@ -1,0 +1,34 @@
+name: Build Experimental Branch
+
+on:
+  push:
+    branches: [ experimental ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      Solution_Name: AudioCpp-Desktop.csproj
+    steps:
+      - name: Checkout
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init
+          git remote add origin "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}.git"
+          git fetch --depth 1 origin ${{ github.sha }}
+          git checkout --detach FETCH_HEAD
+
+      - name: Verify .NET SDK
+        run: dotnet --info
+
+      - name: Restore dependencies
+        run: dotnet restore AudioCpp-Desktop.csproj
+
+      - name: Build (Release)
+        run: dotnet build AudioCpp-Desktop.csproj -c Release --no-restore
