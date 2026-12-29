@@ -274,10 +274,12 @@
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="150"/>
+                                <ColumnDefinition Width="140"/>
                                 <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="150"/>
+                                <ColumnDefinition Width="140"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
@@ -287,9 +289,15 @@
                             <ComboBox x:Name="CmbTestVoice" Grid.Column="3" Style="{StaticResource InputComboBox}" Margin="0,0,12,0"/>
                             <TextBox x:Name="TxtTestInput" Grid.Column="4" Style="{StaticResource InputTextBox}" Margin="0,0,12,0"
                                      Text="你好，欢迎使用 CloneTTS 电脑端音频合成服务。"/>
-                            <TextBlock x:Name="LblTestRtf" Grid.Column="5" Style="{StaticResource FieldLabel}" Margin="0,0,10,0"
+                            <ComboBox x:Name="CmbTestFormat" Grid.Column="5" Style="{StaticResource InputComboBox}" Width="76" Margin="0,0,10,0"
+                                      ToolTip="合成输出格式（WAV / MP3）">
+                                <ComboBoxItem Content="WAV" Tag="wav" IsSelected="True"/>
+                                <ComboBoxItem Content="MP3" Tag="mp3"/>
+                            </ComboBox>
+                            <TextBlock x:Name="LblTestRtf" Grid.Column="6" Style="{StaticResource FieldLabel}" Margin="0,0,10,0"
                                        FontWeight="SemiBold" Visibility="Collapsed" VerticalAlignment="Center"/>
-                            <Button x:Name="BtnTestSpeak" Grid.Column="6" Content="🔊 合成试听" Style="{StaticResource PrimaryButton}" Padding="14,7" MinWidth="108" Click="TestSpeak_Click"/>
+                            <Button x:Name="BtnTestSpeak" Grid.Column="7" Content="🔊 合成试听" Style="{StaticResource PrimaryButton}" Padding="14,7" MinWidth="108" Click="TestSpeak_Click"/>
+                            <Button x:Name="BtnSaveTestAudio" Grid.Column="8" Content="保存音频" Style="{StaticResource SecondaryButton}" Padding="10,7" Margin="8,0,0,0" IsEnabled="False" Click="SaveTestAudio_Click"/>
                         </Grid>
                     </Border>
 

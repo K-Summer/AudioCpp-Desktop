@@ -48,12 +48,17 @@ public partial class MainWindow : Window
     private bool _isRestartingServer;
     private bool _initializing = true;
     private string _lastDefaultTestText = string.Empty;
+    // 最近一次快捷试听合成结果（用于保存 WAV/MP3，字节与 API 返回完全一致）
+    private byte[]? _lastTestAudioBytes;
+    private string _lastTestAudioFormat = MediaConverter.WavFormat;
     // 快捷试听按钮阶段：空闲（合成试听）→ 自动启动服务中 → 合成中 → 试听中（音频就绪并播放）
     private TestSpeakState _testSpeakState = TestSpeakState.Idle;
     // 正在进行的服务启动任务，供快捷试听等服务未启动时等待并复用
     private Task<bool>? _serverStartTask;
     private string? _detectedBackendVersion;
     private string _loggedModelSignature = string.Empty;
+    // 记录当前运行中服务配置对应的已安装模型签名，模型增删后据此自动重载服务配置
+    private string _serverModelSignature = string.Empty;
     // 三个标签栏各自持有独立视图，保证排序和筛选互不影响
     private readonly ListCollectionView? _recommendedCatalogView;
     private readonly ListCollectionView? _ttsCatalogView;
@@ -279,6 +284,9 @@ public partial class MainWindow : Window
             TxtTestInput.Text = newDefaultTest;
         }
         _lastDefaultTestText = newDefaultTest;
+        CmbTestFormat.ToolTip = L10n.Get("test.format_tooltip");
+        BtnSaveTestAudio.Content = L10n.Get("test.save");
+        BtnSaveTestAudio.ToolTip = L10n.Get("test.save_tooltip");
         UpdateTestSpeakButton();
 
         LblLiveLogs.Text = L10n.Get("logs.title");
@@ -1208,7 +1216,7 @@ public partial class MainWindow : Window
         foreach (var m in installed) _installedModels.Add(m);
 
         // 已安装模型签名变化时输出一次日志，便于排查模型识别/加载问题
-        var modelSignature = string.Join("|", installed.Select(m => $"{m.Id}:{m.Family}:{m.Task}:{m.Mode}:{m.FileName}"));
+        var modelSignature = BuildModelSignature();
         if (!string.Equals(modelSignature, _loggedModelSignature, StringComparison.Ordinal))
         {
             _loggedModelSignature = modelSignature;
@@ -1216,6 +1224,12 @@ public partial class MainWindow : Window
             {
                 AppendLog($"[MODEL] {m.Id}  family={m.Family}, task={m.Task}, mode={m.Mode}  ({m.FileName})");
             }
+        }
+        // 服务运行期间模型增删/目录切换后自动重载配置，避免新模型返回 unknown model id
+        if (_server.IsRunning && !_isRestartingServer
+            && !string.Equals(modelSignature, _serverModelSignature, StringComparison.Ordinal))
+        {
+            _ = RestartServerForModelChangesAsync();
         }
 
         // 多文件包按安装清单中的主 GGUF 是否存在判断已安装；单文件按文件名匹配
@@ -1702,35 +1716,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _isRestartingServer = true;
-        ChkCrossLingual.IsEnabled = false;
-        BtnStart.IsEnabled = false;
-        BtnStop.IsEnabled = false;
-        BtnTestSpeak.IsEnabled = false;
-        try
-        {
-            AppendLog(L10n.Get("msg.restarting_for_cross_lingual"));
-            StatusText.Text = L10n.Get("status.starting");
-            StatusText.Foreground = (System.Windows.Media.Brush)FindResource("AccentAmber");
-            StatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 243, 199));
-
-            _server.Stop(silent: true);
-            await Task.Delay(250);
-
-            var ok = await _server.StartAsync(_settings.PortableRootDir, ActiveModelsDir, ActiveVoiceDir, _settings);
-            UpdateRunningUi(_server.IsRunning);
-            if (!ok && !_server.IsRunning)
-            {
-                System.Windows.MessageBox.Show(L10n.Get("msg.start_failed_body"), L10n.Get("msg.start_failed_title"), MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-        finally
-        {
-            _isRestartingServer = false;
-            ChkCrossLingual.IsEnabled = true;
-            BtnTestSpeak.IsEnabled = true;
-            UpdateRunningUi(_server.IsRunning);
-        }
+        await RestartServerAsync("msg.restarting_for_cross_lingual");
     }
 
     private void BrowseRoot_Click(object sender, RoutedEventArgs e)
@@ -1850,7 +1836,58 @@ public partial class MainWindow : Window
             }
             return false;
         }
+        _serverModelSignature = BuildModelSignature();
         return true;
+    }
+
+    private string BuildModelSignature()
+    {
+        return string.Join("|", _installedModels.Select(m => $"{m.Id}:{m.Family}:{m.Task}:{m.Mode}:{m.FileName}"));
+    }
+
+    private async Task RestartServerForModelChangesAsync()
+    {
+        if (!_server.IsRunning || _isRestartingServer) return;
+        await RestartServerAsync("msg.restarting_for_model_changes");
+    }
+
+    private async Task RestartServerAsync(string logKey)
+    {
+        if (_isRestartingServer) return;
+        _isRestartingServer = true;
+        ChkCrossLingual.IsEnabled = false;
+        BtnStart.IsEnabled = false;
+        BtnStop.IsEnabled = false;
+        BtnTestSpeak.IsEnabled = false;
+        try
+        {
+            AppendLog(L10n.Get(logKey));
+            StatusText.Text = L10n.Get("status.starting");
+            StatusText.Foreground = (System.Windows.Media.Brush)FindResource("AccentAmber");
+            StatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 243, 199));
+
+            _server.Stop(silent: true);
+            await Task.Delay(250);
+
+            var ok = await _server.StartAsync(_settings.PortableRootDir, ActiveModelsDir, ActiveVoiceDir, _settings);
+            _serverModelSignature = BuildModelSignature();
+            UpdateRunningUi(_server.IsRunning);
+            if (!ok && !_server.IsRunning)
+            {
+                System.Windows.MessageBox.Show(L10n.Get("msg.start_failed_body"), L10n.Get("msg.start_failed_title"), MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[ERROR] 服务重载异常: {ex.Message}");
+        }
+        finally
+        {
+            _isRestartingServer = false;
+            ChkCrossLingual.IsEnabled = true;
+            BtnTestSpeak.IsEnabled = true;
+            UpdateRunningUi(_server.IsRunning);
+        }
     }
 
     private void StopServer_Click(object sender, RoutedEventArgs e) => _server.Stop();
@@ -1930,10 +1967,21 @@ public partial class MainWindow : Window
         TxtLogs.Document.Blocks.Clear();
     }
 
+    private string GetSelectedTestFormat()
+    {
+        if (CmbTestFormat.SelectedItem is ComboBoxItem { Tag: string tag }
+            && string.Equals(tag, MediaConverter.Mp3Format, StringComparison.OrdinalIgnoreCase))
+        {
+            return MediaConverter.Mp3Format;
+        }
+        return MediaConverter.WavFormat;
+    }
+
     private async void TestSpeak_Click(object sender, RoutedEventArgs e)
     {
         var modelId = CmbTestModel.SelectedItem as string;
         var voice = CmbTestVoice.SelectedItem as string ?? "default";
+        var format = GetSelectedTestFormat();
         var text = TxtTestInput.Text.Trim();
         if (string.IsNullOrEmpty(modelId) || string.IsNullOrEmpty(text))
         {
@@ -1961,35 +2009,75 @@ public partial class MainWindow : Window
 
             _testSpeakState = TestSpeakState.Synthesizing;
             UpdateTestSpeakButton();
-            AppendLog($"[TEST] model={modelId}, voice={voice}");
-            // 后端仅监听内部端口，桌面端调用时直接使用该端口（外部客户端访问公共双栈端口）
-            var serverPort = _server.ActiveInternalPort > 0 ? _server.ActiveInternalPort : _settings.Port;
+            AppendLog($"[TEST] model={modelId}, voice={voice}, format={format}");
+            // 统一走公共 API 入口：WAV/MP3 均由网关按 response_format 处理，与外部客户端行为完全一致
+            var serverPort = _settings.Port;
             var sw = Stopwatch.StartNew();
-            var wavBytes = await _server.SynthesizeTestWavAsync(serverPort, modelId, voice, text);
-            // 音频数据已就绪，立即切换为“试听中”，再更新 RTF 并开始播放
+            var audioBytes = await _server.SynthesizeTestAudioAsync(serverPort, modelId, voice, text, format);
             _testSpeakState = TestSpeakState.Playing;
             UpdateTestSpeakButton();
             sw.Stop();
             var elapsedSeconds = sw.Elapsed.TotalSeconds;
-            if (TryGetWavDurationSeconds(wavBytes, out var audioSeconds) && audioSeconds > 0)
+
+            double audioSeconds = 0;
+            string formatSummary;
+            bool hasDuration;
+            if (format == MediaConverter.Mp3Format)
+            {
+                if (!Mp3Inspector.TryParse(audioBytes, out var mp3Info) || mp3Info is null)
+                {
+                    throw new InvalidOperationException(L10n.Get("msg.mp3_invalid"));
+                }
+                audioSeconds = mp3Info.DurationSeconds;
+                formatSummary = mp3Info.Summary;
+                hasDuration = audioSeconds > 0;
+            }
+            else
+            {
+                formatSummary = "WAV";
+                hasDuration = TryGetWavDurationSeconds(audioBytes, out audioSeconds) && audioSeconds > 0;
+                if (!hasDuration) audioSeconds = 0;
+            }
+
+            _lastTestAudioBytes = audioBytes;
+            _lastTestAudioFormat = format;
+            BtnSaveTestAudio.IsEnabled = true;
+
+            if (hasDuration && audioSeconds > 0)
             {
                 var rtf = elapsedSeconds / audioSeconds;
-                AppendLog($"[TEST] OK ({wavBytes.Length / 1024.0:F1} KB) 音频={audioSeconds:F2}s 耗时={elapsedSeconds:F2}s RTF={rtf:F2}");
+                AppendLog($"[TEST] OK ({audioBytes.Length / 1024.0:F1} KB, {formatSummary}) 耗时={elapsedSeconds:F2}s RTF={rtf:F2}");
                 LblTestRtf.Text = L10n.Format("test.rtf", rtf);
                 LblTestRtf.ToolTip = L10n.Format("test.rtf_tooltip", audioSeconds, elapsedSeconds);
                 LblTestRtf.Visibility = Visibility.Visible;
             }
             else
             {
-                AppendLog($"[TEST] OK ({wavBytes.Length / 1024.0:F1} KB) 耗时={elapsedSeconds:F2}s");
+                AppendLog($"[TEST] OK ({audioBytes.Length / 1024.0:F1} KB, {formatSummary}) 耗时={elapsedSeconds:F2}s");
             }
-            // 播放在后台线程进行，UI 线程保持响应并立即显示“试听中”和 RTF
-            await Task.Run(() =>
+
+            try
             {
-                using var ms = new MemoryStream(wavBytes);
-                using var player = new SoundPlayer(ms);
-                player.PlaySync();
-            });
+                if (format == MediaConverter.Mp3Format)
+                {
+                    await PlayMp3BytesAsync(audioBytes);
+                }
+                else
+                {
+                    // WAV 播放在后台线程进行，UI 线程保持响应并立即显示“试听中”和 RTF
+                    await Task.Run(() =>
+                    {
+                        using var ms = new MemoryStream(audioBytes);
+                        using var player = new SoundPlayer(ms);
+                        player.PlaySync();
+                    });
+                }
+            }
+            catch (Exception playEx)
+            {
+                AppendLog($"[ERROR] {playEx.Message}");
+                System.Windows.MessageBox.Show(playEx.Message, L10n.Get("msg.play_failed"), MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
         catch (Exception ex)
         {
@@ -2001,6 +2089,67 @@ public partial class MainWindow : Window
             _testSpeakState = TestSpeakState.Idle;
             UpdateTestSpeakButton();
             BtnTestSpeak.IsEnabled = true;
+        }
+    }
+
+    private static async Task PlayMp3BytesAsync(byte[] mp3Bytes)
+    {
+        // 不依赖 WPF MediaPlayer（其依赖旧版 WMP/Media Foundation 组件，精简系统会报需要 WMP10）：
+        // 先用统一转换器经 ffmpeg 将 MP3 解码为内存中的 24 kHz 单声道 PCM16 WAV，
+        // 再用 SoundPlayer（WinMM PlaySound）播放，与 WAV 试听共用同一套系统音频通道。
+        byte[] wavBytes;
+        try
+        {
+            wavBytes = await MediaConverter.Mp3ToWavAsync(mp3Bytes);
+        }
+        catch (MediaConversionException ex)
+        {
+            throw new MediaConversionException(ex.Kind, $"{L10n.Get("msg.mp3_play_failed")} {ex.Message}", ex);
+        }
+
+        await Task.Run(() =>
+        {
+            using var ms = new MemoryStream(wavBytes);
+            using var player = new SoundPlayer(ms);
+            player.PlaySync();
+        });
+    }
+
+    private async void SaveTestAudio_Click(object sender, RoutedEventArgs e)
+    {
+        var bytes = _lastTestAudioBytes;
+        if (bytes is null || bytes.Length == 0) return;
+        var format = string.Equals(_lastTestAudioFormat, MediaConverter.Mp3Format, StringComparison.OrdinalIgnoreCase)
+            ? MediaConverter.Mp3Format
+            : MediaConverter.WavFormat;
+        var isMp3 = format == MediaConverter.Mp3Format;
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = L10n.Get("test.save_title"),
+            FileName = $"audiocpp-{DateTime.Now:yyyyMMdd-HHmmss}.{format}",
+            DefaultExt = "." + format,
+            Filter = isMp3
+                ? "MP3 Audio (*.mp3)|*.mp3|All Files (*.*)|*.*"
+                : "WAV Audio (*.wav)|*.wav|All Files (*.*)|*.*"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        try
+        {
+            await File.WriteAllBytesAsync(dialog.FileName, bytes);
+            var summary = isMp3 && Mp3Inspector.TryParse(bytes, out var info) && info is not null
+                ? info.Summary
+                : $"{bytes.Length / 1024.0:F1} KB";
+            AppendLog(L10n.Format("test.saved_audio", dialog.FileName, summary));
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[ERROR] {ex.Message}");
+            System.Windows.MessageBox.Show(
+                L10n.Format("test.save_failed", ex.Message),
+                L10n.Get("msg.save_failed_title"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
         }
     }
 

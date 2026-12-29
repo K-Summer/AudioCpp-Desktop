@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -14,6 +13,7 @@ public sealed class LocalPortForwarder : IDisposable
     private readonly Socket _listener;
     private readonly IPEndPoint _target;
     private readonly Action<string>? _log;
+    private readonly string? _ffmpegRoot;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<Socket, byte> _sockets = new();
     private readonly Task _acceptTask;
@@ -22,10 +22,11 @@ public sealed class LocalPortForwarder : IDisposable
     public int Port { get; }
     public bool DualStack { get; }
 
-    public LocalPortForwarder(int port, IPEndPoint target, Action<string>? log = null)
+    public LocalPortForwarder(int port, IPEndPoint target, Action<string>? log = null, string? ffmpegRoot = null)
     {
         _target = target;
         _log = log;
+        _ffmpegRoot = ffmpegRoot;
         _listener = CreateListener(port, out var dualStack);
         DualStack = dualStack;
         try
@@ -138,14 +139,8 @@ public sealed class LocalPortForwarder : IDisposable
             Track(upstream);
             await upstream.ConnectAsync(_target, ct).ConfigureAwait(false);
 
-            var forward = PumpAsync(client, upstream, ct);
-            var backward = PumpAsync(upstream, client, ct);
-            await Task.WhenAny(forward, backward).ConfigureAwait(false);
-
-            // 任一方向结束即关闭双向连接，避免半开连接长期占用
-            try { client.Shutdown(SocketShutdown.Both); } catch { }
-            try { upstream.Shutdown(SocketShutdown.Both); } catch { }
-            await Task.WhenAll(forward, backward).ConfigureAwait(false);
+            // 公共 HTTP 入口先经过 MP3 兼容网关：mp3 请求由桌面端转码，其余请求原样透传
+            await LocalHttpMp3Proxy.HandleConnectionAsync(client, upstream, _log, _ffmpegRoot, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -160,47 +155,6 @@ public sealed class LocalPortForwarder : IDisposable
                 Untrack(upstream);
                 try { upstream.Dispose(); } catch { }
             }
-        }
-    }
-
-    private static async Task PumpAsync(Socket source, Socket destination, CancellationToken ct)
-    {
-        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
-        try
-        {
-            while (!ct.IsCancellationRequested)
-            {
-                int read;
-                try
-                {
-                    read = await source.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, ct).ConfigureAwait(false);
-                }
-                catch
-                {
-                    break;
-                }
-                if (read <= 0) break;
-
-                var offset = 0;
-                while (offset < read && !ct.IsCancellationRequested)
-                {
-                    try
-                    {
-                        var sent = await destination.SendAsync(
-                            buffer.AsMemory(offset, read - offset), SocketFlags.None, ct).ConfigureAwait(false);
-                        if (sent <= 0) return;
-                        offset += sent;
-                    }
-                    catch
-                    {
-                        return;
-                    }
-                }
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

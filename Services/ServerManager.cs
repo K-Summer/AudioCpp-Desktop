@@ -850,7 +850,11 @@ public sealed class ServerManager : IDisposable
         LocalPortForwarder forwarder;
         try
         {
-            forwarder = new LocalPortForwarder(settings.Port, new IPEndPoint(IPAddress.Loopback, internalPort), line => LogReceived?.Invoke(line));
+            forwarder = new LocalPortForwarder(
+                settings.Port,
+                new IPEndPoint(IPAddress.Loopback, internalPort),
+                line => LogReceived?.Invoke(line),
+                runtimeRoot);
         }
         catch (Exception ex)
         {
@@ -1020,14 +1024,17 @@ public sealed class ServerManager : IDisposable
         }
     }
 
-    public async Task<byte[]> SynthesizeTestWavAsync(int port, string modelId, string voiceName, string text, CancellationToken ct = default)
+    public async Task<byte[]> SynthesizeTestAudioAsync(int port, string modelId, string voiceName, string text, string responseFormat = MediaConverter.WavFormat, CancellationToken ct = default)
     {
+        var format = string.Equals(responseFormat, MediaConverter.Mp3Format, StringComparison.OrdinalIgnoreCase)
+            ? MediaConverter.Mp3Format
+            : MediaConverter.WavFormat;
         var payload = new Dictionary<string, object>
         {
             ["model"] = modelId,
             ["input"] = text,
             ["voice"] = voiceName,
-            ["response_format"] = "wav"
+            ["response_format"] = format
         };
         var payloadJson = JsonSerializer.Serialize(payload);
         var url = $"http://127.0.0.1:{port}/v1/audio/speech";
@@ -1058,11 +1065,11 @@ public sealed class ServerManager : IDisposable
                     ? $"HTTP {(int)resp.StatusCode}: {L10n.Format("msg.oom_hint", errBody)}"
                     : $"HTTP {(int)resp.StatusCode}: {errBody}");
             }
-            var wavBytes = await resp.Content.ReadAsByteArrayAsync(ct);
+            var audioBytes = await resp.Content.ReadAsByteArrayAsync(ct);
             var contentType = resp.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
             LogReceived?.Invoke(
-                $"[HTTP<-] {status} contentType={contentType} bytes={wavBytes.Length} ({wavBytes.Length / 1024.0:F1} KB) ({sw.ElapsedMilliseconds} ms)");
-            return wavBytes;
+                $"[HTTP<-] {status} contentType={contentType} bytes={audioBytes.Length} ({audioBytes.Length / 1024.0:F1} KB) ({sw.ElapsedMilliseconds} ms)");
+            return audioBytes;
         }
     }
 

@@ -1,6 +1,4 @@
-using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Text;
 using AudioCppDesktop.Models;
 
@@ -254,27 +252,14 @@ public static class VoiceLibraryManager
             return targetWav;
         }
 
-        var ffmpeg = FindFfmpeg(portableRoot);
-        if (ffmpeg is null)
+        try
+        {
+            await MediaConverter.TranscodeAudioFileToWavAsync(portableRoot, sourceAudioPath, targetWav);
+        }
+        catch (MediaConversionException ex) when (ex.Kind == MediaErrorKind.FfmpegNotFound)
         {
             throw new InvalidOperationException(
-                $"audio.cpp 仅识别 .wav 文件。当前文件为 {ext}，但本机未检测到 ffmpeg，无法自动转码。请先转为 .wav 后再导入。");
-        }
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = ffmpeg,
-            Arguments = $"-y -i \"{sourceAudioPath}\" -ac 1 -ar 24000 -c:a pcm_s16le \"{targetWav}\"",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardError = true
-        };
-        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 ffmpeg 转码进程。");
-        var err = await proc.StandardError.ReadToEndAsync();
-        await proc.WaitForExitAsync();
-        if (proc.ExitCode != 0 || !File.Exists(targetWav))
-        {
-            throw new InvalidOperationException($"ffmpeg 转码失败 (exit={proc.ExitCode}): {err}");
+                $"audio.cpp 仅识别 .wav 文件。当前文件为 {ext}，但本机未检测到 ffmpeg，无法自动转码。请先转为 .wav 后再导入。", ex);
         }
         return targetWav;
     }
@@ -385,30 +370,4 @@ public static class VoiceLibraryManager
         }
     }
 
-    private static string? FindFfmpeg(string? portableRoot)
-    {
-        // 优先查找程序自身目录与运行目录内的 ffmpeg，不依赖后端环境变量指定的安装目录
-        var candidates = new List<string>();
-        var appBase = AppContext.BaseDirectory;
-        candidates.Add(Path.Combine(appBase, "ffmpeg.exe"));
-        candidates.Add(Path.Combine(appBase, "bin", "ffmpeg.exe"));
-        if (!string.IsNullOrWhiteSpace(portableRoot))
-        {
-            candidates.Add(Path.Combine(portableRoot, "ffmpeg.exe"));
-            candidates.Add(Path.Combine(portableRoot, "bin", "ffmpeg.exe"));
-        }
-
-        foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (File.Exists(candidate)) return candidate;
-        }
-
-        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var candidate = Path.Combine(dir.Trim(), "ffmpeg.exe");
-            if (File.Exists(candidate)) return candidate;
-        }
-        return null;
-    }
 }
