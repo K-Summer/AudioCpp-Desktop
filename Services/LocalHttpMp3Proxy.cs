@@ -1266,16 +1266,13 @@ internal static class LocalHttpMp3Proxy
             {
                 usage.RecordTtsSuccess(deviceIp, finalFormat, audioSeconds, elapsedMs);
             }
-            if (modelStats is not null)
-            {
-                modelStats.Add(
-                    _model,
-                    ModelCallStatsService.EndpointSpeech,
-                    _inputTokens,
-                    ModelCallTokenEstimator.EstimateAudioTokens(audioSeconds),
-                    elapsedMs,
-                    success: true);
-            }
+            modelStats?.Add(
+                _model,
+                ModelCallStatsService.EndpointSpeech,
+                _inputTokens,
+                ModelCallTokenEstimator.EstimateAudioTokens(audioSeconds),
+                elapsedMs,
+                success: true);
         }
 
         public void RecordFailure()
@@ -1286,16 +1283,13 @@ internal static class LocalHttpMp3Proxy
             {
                 usage.RecordTtsFailure(deviceIp);
             }
-            if (modelStats is not null)
-            {
-                modelStats.Add(
-                    _model,
-                    ModelCallStatsService.EndpointSpeech,
-                    _inputTokens,
-                    0,
-                    elapsedMs,
-                    success: false);
-            }
+            modelStats?.Add(
+                _model,
+                ModelCallStatsService.EndpointSpeech,
+                _inputTokens,
+                0,
+                elapsedMs,
+                success: false);
         }
     }
 
