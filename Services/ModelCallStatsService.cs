@@ -433,7 +433,7 @@ public sealed class ModelCallStatsService : IDisposable
                 snapshot = new PersistedState
                 {
                     Version = 1,
-                    Calls = _records.Select(record => new PersistedCall
+                    Calls = [.. _records.Select(record => new PersistedCall
                     {
                         Id = record.Id,
                         TimestampUtc = record.TimestampUtc,
@@ -443,7 +443,7 @@ public sealed class ModelCallStatsService : IDisposable
                         OutputTokens = record.OutputTokens,
                         LatencyMs = record.LatencyMs,
                         Success = record.Success
-                    }).ToList()
+                    })]
                 };
             }
 
