@@ -107,8 +107,8 @@ $summaryText
 
     $state = Read-PipelineState
     $finalSummary = Get-PipelineSummaryMarkdown $state
-    $deploySummaryPath = Join-Path $runDir "deployment-summary-$buildId.md"
-    Set-Content -LiteralPath $deploySummaryPath -Value $finalSummary -Encoding UTF8
+    $deploymentSummaryPath = Join-Path $runDir "deployment-summary-$buildId.md"
+    Set-Content -LiteralPath $deploymentSummaryPath -Value $finalSummary -Encoding UTF8
     $deploymentRecordPath = Join-Path $runDir "deployment-record-$buildId.json"
     $deploymentRecord = [ordered]@{
         schemaVersion      = 1
@@ -134,14 +134,14 @@ $summaryText
         Invoke-RestMethod -Method Post -Uri $uploadUri -Headers $headers -ContentType 'application/octet-stream' -InFile $extra | Out-Null
     }
 
-    $releaseUpdate = Invoke-GitHubJson -Method Patch -Uri "$apiBase/repos/$repository/releases/$releaseId" -Headers $headers -Body @{
+    Invoke-GitHubJson -Method Patch -Uri "$apiBase/repos/$repository/releases/$releaseId" -Headers $headers -Body @{
         body = "Experimental CI/CD 自动部署产物。`n`n$finalSummary"
-    }
+    } | Out-Null
 
     $state = Read-PipelineState
     $state.artifacts = @($state.artifacts) + @(
         [ordered]@{ name = "deployment-record-$buildId.json"; sizeBytes = (Get-Item -LiteralPath $deploymentRecordPath).Length; sha256 = $null; role = 'deploy-record' }
-        [ordered]@{ name = "deployment-summary-$buildId.md"; sizeBytes = (Get-Item -LiteralPath $deploySummaryPath).Length; sha256 = $null; role = 'deploy-record' }
+        [ordered]@{ name = "deployment-summary-$buildId.md"; sizeBytes = (Get-Item -LiteralPath $deploymentSummaryPath).Length; sha256 = $null; role = 'deploy-record' }
     )
     Save-PipelineState $state
     Set-DeploymentStatus -DeployState 'success' -Description "Deployed $buildId to $releaseEnv" -EnvironmentUrl $releaseUrl
