@@ -39,10 +39,11 @@ try {
         transient_environment  = $false
         production_environment = $false
         payload                = @{
-            build_id   = $buildId
-            job_hash   = $state.jobHash
-            artifact   = $state.artifactName
-            run_url    = $state.runUrl
+            build_id                    = $buildId
+            job_hash                    = $state.jobHash
+            artifact_self_contained     = $state.artifactSelfContained
+            artifact_framework_dependent = $state.artifactFrameworkDependent
+            run_url                     = $state.runUrl
         }
     }
     $deployment = Invoke-GitHubJson -Method Post -Uri "$apiBase/repos/$repository/deployments" -Headers $headers -Body $deploymentBody
@@ -76,7 +77,8 @@ $summaryText
     $releaseUrl = $release.html_url
 
     $assetFiles = @(
-        (Join-Path $runDir $state.artifactName),
+        (Join-Path $runDir $state.artifactSelfContained),
+        (Join-Path $runDir $state.artifactFrameworkDependent),
         (Join-Path $runDir "build-record-$buildId.json"),
         (Join-Path $runDir "build-summary-$buildId.md"),
         (Join-Path $runDir "SHA256SUMS-$buildId.txt")

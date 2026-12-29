@@ -35,8 +35,9 @@ $shortCommit = $sha.Substring(0, [Math]::Min(7, $sha.Length)).ToLowerInvariant()
 $datePart = $versionNow.ToString('yyyy.MMdd')
 $buildVersion = "$datePart.$shortCommit"
 $buildVersionNumeric = "$datePart.0"
-# 最终产物文件名：项目名 + v<构建版本号>，例如 AudioCpp-Desktop-v2026.1230.a6c841b.zip
-$artifactName = "AudioCpp-Desktop-v$buildVersion.zip"
+# 最终产物文件名：项目名 + v<构建版本号> + 运行时形态，同时生成自包含版与依赖 .NET 运行时版
+$artifactSelfContained = "AudioCpp-Desktop-v$buildVersion-self-contained-win-x64.zip"
+$artifactFrameworkDependent = "AudioCpp-Desktop-v$buildVersion-framework-dependent-win-x64.zip"
 
 $state = [ordered]@{
     buildId            = $buildId
@@ -52,7 +53,8 @@ $state = [ordered]@{
     runAttempt         = $runAttempt
     runUrl             = $runUrl
     actor              = $actor
-    artifactName       = $artifactName
+    artifactSelfContained     = $artifactSelfContained
+    artifactFrameworkDependent = $artifactFrameworkDependent
     releaseTag         = $releaseTag
     releaseEnvironment = $releaseEnv
     startedAt          = $now.ToString('o')
@@ -81,7 +83,8 @@ foreach ($line in @(
         "BUILD_VERSION_NUMERIC=$buildVersionNumeric",
         "BUILD_TIME=$buildTimeStamp",
         "JOB_HASH=$jobHash",
-        "ARTIFACT_NAME=$artifactName",
+        "ARTIFACT_SELF_CONTAINED=$artifactSelfContained",
+        "ARTIFACT_FRAMEWORK_DEPENDENT=$artifactFrameworkDependent",
         "RELEASE_TAG=$releaseTag",
         "RELEASE_ENVIRONMENT=$releaseEnv")) {
     if ($env:GITHUB_ENV) { Add-Content -LiteralPath $env:GITHUB_ENV -Value $line -Encoding UTF8 }
@@ -93,7 +96,8 @@ if ($env:GITHUB_OUTPUT) {
 Write-Host "BUILD_ID=$buildId"
 Write-Host "BUILD_VERSION=$buildVersion"
 Write-Host "JOB_HASH=$jobHash"
-Write-Host "ARTIFACT_NAME=$artifactName"
+Write-Host "ARTIFACT_SELF_CONTAINED=$artifactSelfContained"
+Write-Host "ARTIFACT_FRAMEWORK_DEPENDENT=$artifactFrameworkDependent"
 Write-Host "RELEASE_TAG=$releaseTag"
 Write-Host "RELEASE_ENVIRONMENT=$releaseEnv"
 
@@ -111,7 +115,8 @@ if ($env:GITHUB_STEP_SUMMARY) {
 | 分支 | ``$branch`` |
 | 触发者 | ``$actor`` |
 | 部署环境 | ``$releaseEnv`` |
-| 产物命名 | ``AudioCpp-Desktop-v<版本号>.zip`` |
+| 自包含产物（无需 .NET 运行时） | ``$artifactSelfContained`` |
+| 依赖 .NET 产物（需 .NET 8 桌面运行时） | ``$artifactFrameworkDependent`` |
 | 运行记录 | [Actions Run]($runUrl) |
 
 ## 实时阶段进度
