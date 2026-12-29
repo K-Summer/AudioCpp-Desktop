@@ -44,8 +44,12 @@ public sealed class ServerManager : IDisposable
 
     public ServerManager()
     {
+        DeviceUsage = new DeviceUsageService();
         _slotManager = new ModelSlotManager(_http, line => LogReceived?.Invoke(line));
     }
+
+    /// <summary>公共 API 入口的设备用量统计服务（按客户端 IP 归并，按天滚动持久化）。</summary>
+    public DeviceUsageService DeviceUsage { get; }
 
     // 新版独立上限为空时回退到旧版 MaxLoadedModels，并限制在合理范围（0 表示不限制）
     public static int ResolveMaxLoadedTts(GuiSettings settings)
@@ -854,7 +858,8 @@ public sealed class ServerManager : IDisposable
                 settings.Port,
                 new IPEndPoint(IPAddress.Loopback, internalPort),
                 line => LogReceived?.Invoke(line),
-                runtimeRoot);
+                runtimeRoot,
+                DeviceUsage);
         }
         catch (Exception ex)
         {
@@ -1509,6 +1514,7 @@ public sealed class ServerManager : IDisposable
         // 释放槽位控制器后停止并清理主服务与临时 ASR 进程
         _slotManager.Dispose();
         Stop(silent: true);
+        try { DeviceUsage.Dispose(); } catch { }
         Process? tempProc;
         lock (_lock)
         {

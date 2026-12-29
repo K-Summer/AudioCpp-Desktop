@@ -764,7 +764,301 @@
                 </Border>
             </TabItem>
 
-            <!-- Tab 4: About -->
+            <!-- Tab 4: Device Usage -->
+            <TabItem x:Name="TabDevices" Header="设备用量">
+                <ScrollViewer Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <!-- 顶部总览：4 列 × 2 行指标卡 -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,10" Padding="14,12">
+                            <StackPanel>
+                                <DockPanel LastChildFill="False" Margin="0,0,0,6">
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LblDevicesTitle" Style="{StaticResource SectionTitle}" Text="已连接设备用量" VerticalAlignment="Center"/>
+                                        <Border Style="{StaticResource PillBadgeBlue}" Margin="10,0,0,0">
+                                            <TextBlock x:Name="TxtDevicesLiveBadge" Text="实时 · 250 ms 推送 / 1 s 校准" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                        <Button x:Name="BtnRefreshDevices" Content="立即刷新" Style="{StaticResource SmallButton}" Padding="10,4" Margin="0,0,6,0" Click="RefreshDevices_Click"/>
+                                        <Button x:Name="BtnResetDevices" Content="重置统计" Style="{StaticResource DangerButton}" Padding="10,4" MinHeight="28" FontSize="12" Click="ResetDevices_Click"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBlock x:Name="TxtDevicesHint" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                           Text="按客户端 IP 归并设备，最近 5 分钟内有请求视为在线；仅统计成功的 /v1/audio/speech 请求，失败请求单独计数；接收/发送为网关与设备之间的 HTTP 双向流量。事件驱动约 250 ms 刷新，每秒校准在线状态与调用频率；底部保留最近 7 天每日汇总。"/>
+                                <UniformGrid Columns="4">
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblDevOnline" Style="{StaticResource HintText}" FontSize="11" Text="在线设备"/>
+                                            <TextBlock x:Name="TxtDevOnlineValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="0 / 0"/>
+                                            <TextBlock x:Name="TxtDevOnlineSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="共 0 台设备 · 最近 5 分钟活跃"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblDevFreq" Style="{StaticResource HintText}" FontSize="11" Text="当前调用频率"/>
+                                            <TextBlock x:Name="TxtDevFreqValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}" Margin="0,1,0,0" Text="0 次/分钟"/>
+                                            <TextBlock x:Name="TxtDevFreqSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="全部设备近 60 秒成功 TTS"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblDevCalls" Style="{StaticResource HintText}" FontSize="11" Text="总调用次数"/>
+                                            <TextBlock x:Name="TxtDevCallsValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="0"/>
+                                            <TextBlock x:Name="TxtDevCallsSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="成功 TTS · 失败 0"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblDevAudio" Style="{StaticResource HintText}" FontSize="11" Text="累计音频时长"/>
+                                            <TextBlock x:Name="TxtDevAudioValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="0 s"/>
+                                            <TextBlock x:Name="TxtDevAudioSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="按 WAV / MP3 实际时长累计"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblDevGen" Style="{StaticResource HintText}" FontSize="11" Text="累计生成耗时"/>
+                                            <TextBlock x:Name="TxtDevGenValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="0 ms"/>
+                                            <TextBlock x:Name="TxtDevGenSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="平均每次 —"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblDevShare" Style="{StaticResource HintText}" FontSize="11" Text="WAV / MP3 占比"/>
+                                            <TextBlock x:Name="TxtDevShareValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="0% / 0%"/>
+                                            <TextBlock x:Name="TxtDevShareSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="WAV 0 次 · MP3 0 次"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblDevRecv" Style="{StaticResource HintText}" FontSize="11" Text="接收用量"/>
+                                            <TextBlock x:Name="TxtDevRecvValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="0 B"/>
+                                            <TextBlock x:Name="TxtDevRecvSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="设备 → 网关 请求字节"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblDevSent" Style="{StaticResource HintText}" FontSize="11" Text="发送用量"/>
+                                            <TextBlock x:Name="TxtDevSentValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="0 B"/>
+                                            <TextBlock x:Name="TxtDevSentSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="网关 → 设备 响应字节"/>
+                                        </StackPanel>
+                                    </Border>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 中部：设备列表 -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,10" Padding="14,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,6">
+                                    <TextBlock x:Name="LblDevicesList" DockPanel.Dock="Left" Style="{StaticResource SectionTitle}" FontSize="13.5" Text="设备列表（本次运行）"/>
+                                    <TextBlock x:Name="TxtDevicesListHint" DockPanel.Dock="Right" Style="{StaticResource HintText}" VerticalAlignment="Center" Text="点击行查看详情；表格支持点击表头排序"/>
+                                </DockPanel>
+                                <DataGrid x:Name="DevicesGrid" Grid.Row="1" Height="148"
+                                          AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                                          ScrollViewer.PanningMode="Both"
+                                          IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                          EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                                          RowHeight="30" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}"
+                                          SelectionMode="Single" SelectionUnit="FullRow"
+                                          ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                          SelectionChanged="DevicesGrid_SelectionChanged">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn x:Name="ColDevIp" Header="设备 IP" Binding="{Binding DeviceId}" Width="132"/>
+                                        <DataGridTemplateColumn x:Name="ColDevStatus" Header="状态" Width="64">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Border x:Name="DevStatusBadge" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                            Background="#F1F5F9" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="9" Padding="7,1">
+                                                        <TextBlock x:Name="DevStatusText" Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}"/>
+                                                    </Border>
+                                                    <DataTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsOnline}" Value="True">
+                                                            <Setter TargetName="DevStatusBadge" Property="Background" Value="{StaticResource AccentGreenSoft}"/>
+                                                            <Setter TargetName="DevStatusBadge" Property="BorderBrush" Value="{StaticResource AccentGreenBorder}"/>
+                                                            <Setter TargetName="DevStatusText" Property="Foreground" Value="{StaticResource AccentGreen}"/>
+                                                        </DataTrigger>
+                                                    </DataTemplate.Triggers>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn x:Name="ColDevFreq" Header="调用频率" Binding="{Binding FrequencyText}" Width="92"/>
+                                        <DataGridTextColumn x:Name="ColDevCalls" Header="总调用" Binding="{Binding CallsText}" Width="68"/>
+                                        <DataGridTextColumn x:Name="ColDevFailures" Header="失败" Binding="{Binding FailuresText}" Width="58"/>
+                                        <DataGridTextColumn x:Name="ColDevWav" Header="WAV 占比" Binding="{Binding WavSummaryText}" Width="94"/>
+                                        <DataGridTextColumn x:Name="ColDevMp3" Header="MP3 占比" Binding="{Binding Mp3SummaryText}" Width="94"/>
+                                        <DataGridTextColumn x:Name="ColDevAudio" Header="音频时长" Binding="{Binding AudioDurationText}" Width="82"/>
+                                        <DataGridTextColumn x:Name="ColDevGen" Header="生成耗时" Binding="{Binding GenerationTimeText}" Width="80"/>
+                                        <DataGridTextColumn x:Name="ColDevRecv" Header="接收用量" Binding="{Binding ReceivedText}" Width="76"/>
+                                        <DataGridTextColumn x:Name="ColDevSent" Header="发送用量" Binding="{Binding SentText}" Width="76"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+                        </Border>
+
+                        <!-- 底部：选中设备详情 + 最近 7 天每日汇总 -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.2*"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Style="{StaticResource CardBorder}" Padding="14,10">
+                                <StackPanel>
+                                    <TextBlock x:Name="LblDevDetailTitle" Style="{StaticResource SectionTitle}" FontSize="13.5" Text="选中设备详情"/>
+                                    <TextBlock x:Name="TxtDevDetailEmpty" Style="{StaticResource HintText}" Margin="0,10,0,4" TextWrapping="Wrap"
+                                               Text="在设备列表中选择一台设备，查看 WAV / MP3 调用占比、调用频率与收发用量明细。"/>
+                                    <StackPanel x:Name="PnlDevDetail" Visibility="Collapsed">
+                                        <DockPanel Margin="0,4,0,4">
+                                            <TextBlock x:Name="TxtDevDetailIp" DockPanel.Dock="Left" Text="{Binding DeviceId}" FontFamily="Consolas" FontSize="13.5"
+                                                       FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
+                                            <Border x:Name="DevDetailStatusBadge" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                    BorderThickness="1" CornerRadius="9" Padding="7,1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#F1F5F9"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsOnline}" Value="True">
+                                                                <Setter Property="Background" Value="{StaticResource AccentGreenSoft}"/>
+                                                                <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBorder}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock x:Name="TxtDevDetailStatus" Text="{Binding StatusText}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="FontSize" Value="11"/>
+                                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                                            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsOnline}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{StaticResource AccentGreen}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+                                            <TextBlock x:Name="TxtDevDetailMeta" Text="{Binding DetailMetaText}" Style="{StaticResource HintText}"
+                                                       Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="LblDevDetailRatio" Style="{StaticResource FieldLabel}" FontSize="11.5" Margin="0,2,0,4"
+                                                   Text="WAV / MP3 调用占比（按成功 TTS 次数）"/>
+                                        <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="5" Height="14" Padding="1">
+                                            <Grid x:Name="DevShareBar" ClipToBounds="True">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition x:Name="ColDevWavShare" Width="0*"/>
+                                                    <ColumnDefinition x:Name="ColDevMp3Share" Width="0*"/>
+                                                    <ColumnDefinition x:Name="ColDevOtherShare" Width="1*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border x:Name="BdDevWavShare" Grid.Column="0" Background="{StaticResource AccentBlue}" CornerRadius="4,0,0,4"/>
+                                                <Border x:Name="BdDevMp3Share" Grid.Column="1" Background="{StaticResource AccentGreen}" CornerRadius="0,4,4,0"/>
+                                            </Grid>
+                                        </Border>
+                                        <DockPanel Margin="0,4,0,6">
+                                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                                                <Border Width="9" Height="9" CornerRadius="2" Background="{StaticResource AccentBlue}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                                <TextBlock x:Name="TxtDevWavLegend" Text="{Binding WavLegendText}" FontSize="11.5" Foreground="{StaticResource TextSecondary}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                                <Border Width="9" Height="9" CornerRadius="2" Background="{StaticResource AccentGreen}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                                <TextBlock x:Name="TxtDevMp3Legend" Text="{Binding Mp3LegendText}" FontSize="11.5" Foreground="{StaticResource TextSecondary}"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <UniformGrid Columns="4" Rows="2">
+                                            <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,6,6">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="LblDevDetailCalls" Style="{StaticResource HintText}" FontSize="10.5" Text="总调用次数"/>
+                                                    <TextBlock x:Name="TxtDevDetailCalls" Text="{Binding CallsText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,6,6">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="LblDevDetailFailures" Style="{StaticResource HintText}" FontSize="10.5" Text="失败请求"/>
+                                                    <TextBlock x:Name="TxtDevDetailFailures" Text="{Binding FailuresText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,6,6">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="LblDevDetailFrequency" Style="{StaticResource HintText}" FontSize="10.5" Text="调用频率"/>
+                                                    <TextBlock x:Name="TxtDevDetailFrequency" Text="{Binding FrequencyText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,6,6">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="LblDevDetailAvgGen" Style="{StaticResource HintText}" FontSize="10.5" Text="平均生成耗时"/>
+                                                    <TextBlock x:Name="TxtDevDetailAvgGen" Text="{Binding AvgGenerationText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,6,0">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="LblDevDetailAudio" Style="{StaticResource HintText}" FontSize="10.5" Text="累计音频时长"/>
+                                                    <TextBlock x:Name="TxtDevDetailAudio" Text="{Binding AudioDurationText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,6,0">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="LblDevDetailGen" Style="{StaticResource HintText}" FontSize="10.5" Text="累计生成耗时"/>
+                                                    <TextBlock x:Name="TxtDevDetailGen" Text="{Binding GenerationTimeText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,6,0">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="LblDevDetailRecv" Style="{StaticResource HintText}" FontSize="10.5" Text="接收用量"/>
+                                                    <TextBlock x:Name="TxtDevDetailRecv" Text="{Binding ReceivedText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,6,0">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="LblDevDetailSent" Style="{StaticResource HintText}" FontSize="10.5" Text="发送用量"/>
+                                                    <TextBlock x:Name="TxtDevDetailSent" Text="{Binding SentText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </UniformGrid>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Column="2" Style="{StaticResource CardBorder}" Padding="14,10">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,4">
+                                        <TextBlock x:Name="LblDailyTitle" DockPanel.Dock="Left" Style="{StaticResource SectionTitle}" FontSize="13.5" Text="最近 7 天每日汇总"/>
+                                        <TextBlock x:Name="TxtDailyHint" DockPanel.Dock="Right" Style="{StaticResource HintText}" VerticalAlignment="Center" Text="按天滚动保留 · 今日含本次运行"/>
+                                    </DockPanel>
+                                    <DataGrid x:Name="DailyUsageGrid" Grid.Row="1" Height="180"
+                                              AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                                              ScrollViewer.PanningMode="Both"
+                                              IsReadOnly="True" IsHitTestVisible="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                              RowHeight="22" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Hidden">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn x:Name="ColDailyDate" Header="日期" Binding="{Binding DateText}" Width="82"/>
+                                            <DataGridTextColumn x:Name="ColDailyCalls" Header="成功 / 失败" Binding="{Binding CallsFailuresText}" Width="82"/>
+                                            <DataGridTextColumn x:Name="ColDailyMix" Header="WAV / MP3" Binding="{Binding WavMp3Text}" Width="76"/>
+                                            <DataGridTextColumn x:Name="ColDailyAudio" Header="音频时长" Binding="{Binding AudioDurationText}" Width="72"/>
+                                            <DataGridTextColumn x:Name="ColDailyGen" Header="生成耗时" Binding="{Binding GenerationTimeText}" Width="72"/>
+                                            <DataGridTextColumn x:Name="ColDailyRecv" Header="接收" Binding="{Binding ReceivedText}" Width="64"/>
+                                            <DataGridTextColumn x:Name="ColDailySent" Header="发送" Binding="{Binding SentText}" Width="64"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 5: About -->
             <TabItem x:Name="TabAbout" Header="关于">
                 <Border Style="{StaticResource CardBorder}" Margin="0,10,0,0" Padding="24,22">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">

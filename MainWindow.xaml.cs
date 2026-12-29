@@ -31,6 +31,18 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ModelEntry> _catalog = [];
     private readonly ObservableCollection<InstalledModelInfo> _installedModels = [];
     private readonly ObservableCollection<VoiceItem> _voices = [];
+    private readonly ObservableCollection<DeviceUsageRow> _deviceUsageRows = [];
+    private readonly ObservableCollection<DailyUsageRow> _dailyUsageRows = [];
+    // 设备用量面板：事件推送节流刷新（约 250 ms）+ 每秒定时校准在线状态与调用频率
+    private readonly System.Windows.Threading.DispatcherTimer _deviceUsagePushTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(250)
+    };
+    private readonly System.Windows.Threading.DispatcherTimer _deviceUsageClockTimer = new()
+    {
+        Interval = TimeSpan.FromSeconds(1)
+    };
+    private string? _selectedDeviceId;
 
     // _baseCatalog 为 8 个内置精选模型；_embeddedCatalog 为内嵌上游快照；_activeCatalogDoc 为当前生效目录
     private List<ModelEntry> _baseCatalog = ModelCatalog.CreateDefaultCatalog();
@@ -125,6 +137,14 @@ public partial class MainWindow : Window
         UpdateReferenceFilterAvailability();
         InstalledModelChips.ItemsSource = _installedModels;
         VoicesGrid.ItemsSource = _voices;
+        DevicesGrid.ItemsSource = _deviceUsageRows;
+        DailyUsageGrid.ItemsSource = _dailyUsageRows;
+        _deviceUsagePushTimer.Tick += (_, _) =>
+        {
+            _deviceUsagePushTimer.Stop();
+            RefreshDeviceUsage();
+        };
+        _deviceUsageClockTimer.Tick += (_, _) => RefreshDeviceUsage();
         // 只读日志无需撤销栈，避免 RichTextBox 保留已移除段落的引用
         TxtLogs.IsUndoEnabled = false;
         // 切换回服务页时自动滚动到最新日志
@@ -143,6 +163,15 @@ public partial class MainWindow : Window
             if (_isShuttingDown) return;
             Dispatcher.BeginInvoke(() => { if (!_isShuttingDown) UpdateRunningUi(running); });
         };
+        _server.DeviceUsage.Updated += () =>
+        {
+            if (_isShuttingDown) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isShuttingDown || _lightweight) return;
+                ScheduleDeviceUsageRefresh();
+            });
+        };
 
         LoadSettings();
         L10n.SetLanguage(_settings.Language);
@@ -150,6 +179,7 @@ public partial class MainWindow : Window
         InitTrayIcon();
         ApplySettingsToUi();
         ApplyLanguage();
+        _deviceUsageClockTimer.Start();
         RestoreWindowState();
         ApplyResponsiveLayout(Width, Height);
         _initializing = false;
@@ -247,6 +277,7 @@ public partial class MainWindow : Window
         TabServer.Header = L10n.Get("tab.server");
         TabModels.Header = L10n.Get("tab.models");
         TabVoices.Header = L10n.Get("tab.voices");
+        TabDevices.Header = L10n.Get("tab.devices");
         TabAbout.Header = L10n.Get("tab.about");
 
         AboutTitle.Text = baseName;
@@ -380,6 +411,55 @@ public partial class MainWindow : Window
         ColVoiceAsr.Header = L10n.Get("voices.col_asr");
         ColVoicePlay.Header = L10n.Get("voices.col_play");
 
+        // 设备用量面板本地化
+        LblDevicesTitle.Text = L10n.Get("devices.title");
+        TxtDevicesLiveBadge.Text = L10n.Get("devices.live_badge");
+        BtnRefreshDevices.Content = L10n.Get("devices.refresh");
+        BtnResetDevices.Content = L10n.Get("devices.reset");
+        TxtDevicesHint.Text = L10n.Get("devices.hint");
+        LblDevOnline.Text = L10n.Get("devices.overview.online");
+        LblDevFreq.Text = L10n.Get("devices.overview.frequency");
+        LblDevCalls.Text = L10n.Get("devices.overview.calls");
+        LblDevAudio.Text = L10n.Get("devices.overview.audio");
+        LblDevGen.Text = L10n.Get("devices.overview.generation");
+        LblDevShare.Text = L10n.Get("devices.overview.share");
+        LblDevRecv.Text = L10n.Get("devices.overview.received");
+        LblDevSent.Text = L10n.Get("devices.overview.sent");
+        LblDevicesList.Text = L10n.Get("devices.list_title");
+        TxtDevicesListHint.Text = L10n.Get("devices.list_hint");
+        ColDevIp.Header = L10n.Get("devices.col.ip");
+        ColDevStatus.Header = L10n.Get("devices.col.status");
+        ColDevFreq.Header = L10n.Get("devices.col.freq");
+        ColDevCalls.Header = L10n.Get("devices.col.calls");
+        ColDevFailures.Header = L10n.Get("devices.col.failures");
+        ColDevWav.Header = L10n.Get("devices.col.wav");
+        ColDevMp3.Header = L10n.Get("devices.col.mp3");
+        ColDevAudio.Header = L10n.Get("devices.col.audio");
+        ColDevGen.Header = L10n.Get("devices.col.gen");
+        ColDevRecv.Header = L10n.Get("devices.col.recv");
+        ColDevSent.Header = L10n.Get("devices.col.sent");
+        LblDevDetailTitle.Text = L10n.Get("devices.detail_title");
+        TxtDevDetailEmpty.Text = L10n.Get("devices.detail_empty");
+        LblDevDetailRatio.Text = L10n.Get("devices.detail.ratio");
+        LblDevDetailCalls.Text = L10n.Get("devices.detail.calls");
+        LblDevDetailFailures.Text = L10n.Get("devices.detail.failures");
+        LblDevDetailFrequency.Text = L10n.Get("devices.detail.frequency");
+        LblDevDetailAvgGen.Text = L10n.Get("devices.detail.avg_gen");
+        LblDevDetailAudio.Text = L10n.Get("devices.detail.audio");
+        LblDevDetailGen.Text = L10n.Get("devices.detail.gen");
+        LblDevDetailRecv.Text = L10n.Get("devices.detail.recv");
+        LblDevDetailSent.Text = L10n.Get("devices.detail.sent");
+        LblDailyTitle.Text = L10n.Get("devices.daily.title");
+        TxtDailyHint.Text = L10n.Get("devices.daily.hint");
+        ColDailyDate.Header = L10n.Get("devices.daily.col_date");
+        ColDailyCalls.Header = L10n.Get("devices.daily.col_calls");
+        ColDailyMix.Header = L10n.Get("devices.daily.col_mix");
+        ColDailyAudio.Header = L10n.Get("devices.daily.col_audio");
+        ColDailyGen.Header = L10n.Get("devices.daily.col_gen");
+        ColDailyRecv.Header = L10n.Get("devices.daily.col_recv");
+        ColDailySent.Header = L10n.Get("devices.daily.col_sent");
+        RefreshDeviceUsage();
+
         if (_trayShowItem is not null) _trayShowItem.Text = L10n.Get("tray.show");
         if (_trayWebItem is not null) _trayWebItem.Text = L10n.Get("tray.webui");
         if (_trayExitItem is not null) _trayExitItem.Text = L10n.Get("tray.exit");
@@ -434,6 +514,8 @@ public partial class MainWindow : Window
         SaveWindowState();
         _isShuttingDown = true;
         _forceExit = true;
+        _deviceUsageClockTimer.Stop();
+        _deviceUsagePushTimer.Stop();
 
         foreach (var cts in _downloadTokens.Values)
         {
@@ -590,6 +672,8 @@ public partial class MainWindow : Window
         _lightweightVersion++;
 
         _touchCursorRestoreTimer.Stop();
+        _deviceUsageClockTimer.Stop();
+        _deviceUsagePushTimer.Stop();
         _activeTouchIds.Clear();
         ReleaseTouchCursor();
         _logScrollPending = false;
@@ -609,13 +693,17 @@ public partial class MainWindow : Window
         CaptureGridContext(ModelGridTts);
         CaptureGridContext(ModelGridAsr);
         CaptureGridContext(VoicesGrid);
+        CaptureGridContext(DevicesGrid);
         _lightweightVoicesSelection = VoicesGrid.SelectedIndex;
+        _selectedDeviceId = (DevicesGrid.SelectedItem as DeviceUsageRow)?.DeviceId;
 
         // 释放界面数据源与日志文档，让行容器、文本布局对象等可被回收
         ModelGridRec.ItemsSource = null;
         ModelGridTts.ItemsSource = null;
         ModelGridAsr.ItemsSource = null;
         VoicesGrid.ItemsSource = null;
+        DevicesGrid.ItemsSource = null;
+        DailyUsageGrid.ItemsSource = null;
         InstalledModelChips.ItemsSource = null;
         TxtLogs.Document = CreateLogDocument();
 
@@ -628,12 +716,16 @@ public partial class MainWindow : Window
         if (!_lightweight) return;
         _lightweight = false;
         _lightweightVersion++;
+        var restoreDeviceId = _selectedDeviceId;
 
         InstalledModelChips.ItemsSource = _installedModels;
         ModelGridRec.ItemsSource = _recommendedCatalogView;
         ModelGridTts.ItemsSource = _ttsCatalogView;
         ModelGridAsr.ItemsSource = _asrCatalogView;
         VoicesGrid.ItemsSource = _voices;
+        DevicesGrid.ItemsSource = _deviceUsageRows;
+        DailyUsageGrid.ItemsSource = _dailyUsageRows;
+        _selectedDeviceId = restoreDeviceId;
         if (_lightweightVoicesSelection >= 0 && _lightweightVoicesSelection < _voices.Count)
         {
             VoicesGrid.SelectedIndex = _lightweightVoicesSelection;
@@ -642,6 +734,208 @@ public partial class MainWindow : Window
 
         RestoreGridContext();
         RebuildLogDocument();
+        _deviceUsageClockTimer.Start();
+        RefreshDeviceUsage();
+        if (_selectedDeviceId is not null)
+        {
+            var selected = _deviceUsageRows.FirstOrDefault(row =>
+                string.Equals(row.DeviceId, _selectedDeviceId, StringComparison.OrdinalIgnoreCase));
+            if (selected is not null)
+            {
+                DevicesGrid.SelectedItem = selected;
+            }
+            _selectedDeviceId = selected?.DeviceId;
+        }
+    }
+
+    private void RefreshDevices_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshDeviceUsage();
+    }
+
+    private void ResetDevices_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = System.Windows.MessageBox.Show(
+            this,
+            L10n.Get("devices.reset_confirm_body"),
+            L10n.Get("devices.reset_confirm_title"),
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+        _selectedDeviceId = null;
+        _server.DeviceUsage.Reset();
+        RefreshDeviceUsage();
+    }
+
+    private void DevicesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // 进入轻量模式释放数据源时会触发一次空选择，此时保留已记录的选择用于恢复
+        if (_lightweight) return;
+        var row = DevicesGrid.SelectedItem as DeviceUsageRow;
+        _selectedDeviceId = row?.DeviceId;
+        UpdateSelectedDeviceDetail(row);
+    }
+
+    private void ScheduleDeviceUsageRefresh()
+    {
+        if (_lightweight || _isShuttingDown) return;
+        // 事件驱动节流：250 ms 窗口内只触发一次刷新，随后由每秒定时器继续校准
+        if (_deviceUsagePushTimer.IsEnabled) return;
+        _deviceUsagePushTimer.Start();
+    }
+
+    private void RefreshDeviceUsage()
+    {
+        if (_lightweight || _isShuttingDown) return;
+        var snapshot = _server.DeviceUsage.GetSnapshot();
+        UpdateDeviceOverview(snapshot);
+        SyncDeviceRows(snapshot);
+        SyncDailyRows(snapshot);
+
+        DeviceUsageRow? selected = null;
+        if (_selectedDeviceId is not null)
+        {
+            selected = _deviceUsageRows.FirstOrDefault(row =>
+                string.Equals(row.DeviceId, _selectedDeviceId, StringComparison.OrdinalIgnoreCase));
+        }
+        if (selected is not null && !ReferenceEquals(DevicesGrid.SelectedItem, selected))
+        {
+            DevicesGrid.SelectedItem = selected;
+        }
+        UpdateSelectedDeviceDetail(selected ?? DevicesGrid.SelectedItem as DeviceUsageRow);
+    }
+
+    private void UpdateDeviceOverview(DeviceUsageSnapshot snapshot)
+    {
+        TxtDevOnlineValue.Text = $"{snapshot.OnlineDevices} / {snapshot.TotalDevices}";
+        TxtDevOnlineSub.Text = L10n.Format("devices.online_sub", snapshot.TotalDevices);
+        TxtDevFreqValue.Text = DeviceUsageFormat.Frequency(snapshot.TotalCallsPerMinute);
+        TxtDevFreqSub.Text = L10n.Get("devices.freq_sub");
+        TxtDevCallsValue.Text = DeviceUsageFormat.Count(snapshot.TotalSuccessCalls);
+        TxtDevCallsSub.Text = L10n.Format("devices.calls_sub", DeviceUsageFormat.Count(snapshot.TotalFailureCalls));
+        TxtDevAudioValue.Text = DeviceUsageFormat.AudioDuration(snapshot.TotalAudioSeconds);
+        TxtDevAudioSub.Text = L10n.Get("devices.audio_sub");
+        TxtDevGenValue.Text = DeviceUsageFormat.GenerationTime(snapshot.TotalGenerationMs);
+        TxtDevGenSub.Text = snapshot.TotalSuccessCalls > 0
+            ? L10n.Format("devices.gen_sub",
+                DeviceUsageFormat.AverageGeneration(snapshot.TotalGenerationMs, snapshot.TotalSuccessCalls))
+            : L10n.Get("devices.gen_sub_empty");
+        TxtDevShareValue.Text =
+            $"{DeviceUsageFormat.Percent(snapshot.TotalWavCalls, snapshot.TotalSuccessCalls)} / " +
+            DeviceUsageFormat.Percent(snapshot.TotalMp3Calls, snapshot.TotalSuccessCalls);
+        TxtDevShareSub.Text = L10n.Format("devices.share_sub",
+            DeviceUsageFormat.Count(snapshot.TotalWavCalls), DeviceUsageFormat.Count(snapshot.TotalMp3Calls));
+        TxtDevRecvValue.Text = DeviceUsageFormat.Bytes(snapshot.TotalReceivedBytes);
+        TxtDevRecvSub.Text = L10n.Get("devices.recv_sub");
+        TxtDevSentValue.Text = DeviceUsageFormat.Bytes(snapshot.TotalSentBytes);
+        TxtDevSentSub.Text = L10n.Get("devices.sent_sub");
+    }
+
+    private void SyncDeviceRows(DeviceUsageSnapshot snapshot)
+    {
+        var existing = new Dictionary<string, DeviceUsageRow>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in _deviceUsageRows)
+        {
+            existing[row.DeviceId] = row;
+        }
+
+        var incoming = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in snapshot.Devices)
+        {
+            incoming.Add(item.DeviceId);
+            if (existing.TryGetValue(item.DeviceId, out var row))
+            {
+                row.Update(item);
+                continue;
+            }
+            // 新设备按最近发现时间插入列表顶部；已有设备保持原位，避免每秒刷新导致行跳动
+            var newRow = new DeviceUsageRow(item);
+            _deviceUsageRows.Insert(0, newRow);
+            existing[item.DeviceId] = newRow;
+        }
+
+        for (var i = _deviceUsageRows.Count - 1; i >= 0; i--)
+        {
+            if (!incoming.Contains(_deviceUsageRows[i].DeviceId))
+            {
+                _deviceUsageRows.RemoveAt(i);
+            }
+        }
+    }
+
+    private void SyncDailyRows(DeviceUsageSnapshot snapshot)
+    {
+        var existing = new Dictionary<string, DailyUsageRow>(StringComparer.Ordinal);
+        foreach (var row in _dailyUsageRows)
+        {
+            existing[row.DateKey] = row;
+        }
+
+        var incoming = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var day in snapshot.Days)
+        {
+            incoming.Add(day.DateKey);
+            if (existing.TryGetValue(day.DateKey, out var row))
+            {
+                row.Update(day);
+            }
+            else
+            {
+                row = new DailyUsageRow(day);
+                _dailyUsageRows.Add(row);
+                existing[day.DateKey] = row;
+            }
+        }
+        for (var i = _dailyUsageRows.Count - 1; i >= 0; i--)
+        {
+            if (!incoming.Contains(_dailyUsageRows[i].DateKey))
+            {
+                _dailyUsageRows.RemoveAt(i);
+            }
+        }
+        // 按快照顺序（最新日期在前）排列，跨天时自动补入新日期并移除过期行
+        for (var i = 0; i < snapshot.Days.Count && i < _dailyUsageRows.Count; i++)
+        {
+            var wanted = snapshot.Days[i].DateKey;
+            if (string.Equals(_dailyUsageRows[i].DateKey, wanted, StringComparison.Ordinal)) continue;
+            var targetIndex = -1;
+            for (var j = i + 1; j < _dailyUsageRows.Count; j++)
+            {
+                if (string.Equals(_dailyUsageRows[j].DateKey, wanted, StringComparison.Ordinal))
+                {
+                    targetIndex = j;
+                    break;
+                }
+            }
+            if (targetIndex >= 0) _dailyUsageRows.Move(targetIndex, i);
+        }
+    }
+
+    private void UpdateSelectedDeviceDetail(DeviceUsageRow? row)
+    {
+        if (row is null)
+        {
+            PnlDevDetail.DataContext = null;
+            PnlDevDetail.Visibility = Visibility.Collapsed;
+            TxtDevDetailEmpty.Visibility = Visibility.Visible;
+            UpdateShareBar(0, 0, 0);
+            return;
+        }
+        PnlDevDetail.DataContext = row;
+        PnlDevDetail.Visibility = Visibility.Visible;
+        TxtDevDetailEmpty.Visibility = Visibility.Collapsed;
+        UpdateShareBar(row.WavShare, row.Mp3Share, 1 - row.WavShare - row.Mp3Share);
+    }
+
+    private void UpdateShareBar(double wavShare, double mp3Share, double otherShare)
+    {
+        var wav = double.IsFinite(wavShare) && wavShare > 0 ? wavShare : 0;
+        var mp3 = double.IsFinite(mp3Share) && mp3Share > 0 ? mp3Share : 0;
+        var other = double.IsFinite(otherShare) && otherShare > 0 ? otherShare : 0;
+        if (wav + mp3 <= 0) other = 1;
+        ColDevWavShare.Width = new GridLength(wav, GridUnitType.Star);
+        ColDevMp3Share.Width = new GridLength(mp3, GridUnitType.Star);
+        ColDevOtherShare.Width = new GridLength(other, GridUnitType.Star);
     }
 
     private void CaptureGridContext(DataGrid grid)
