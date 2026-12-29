@@ -45,11 +45,15 @@ public sealed class ServerManager : IDisposable
     public ServerManager()
     {
         DeviceUsage = new DeviceUsageService();
+        ModelCallStats = new ModelCallStatsService();
         _slotManager = new ModelSlotManager(_http, line => LogReceived?.Invoke(line));
     }
 
     /// <summary>公共 API 入口的设备用量统计服务（按客户端 IP 归并，按天滚动持久化）。</summary>
     public DeviceUsageService DeviceUsage { get; }
+
+    /// <summary>模型调用统计服务（记录每次 TTS/ASR 调用的模型、token、耗时与成功状态）。</summary>
+    public ModelCallStatsService ModelCallStats { get; }
 
     // 新版独立上限为空时回退到旧版 MaxLoadedModels，并限制在合理范围（0 表示不限制）
     public static int ResolveMaxLoadedTts(GuiSettings settings)
@@ -859,7 +863,8 @@ public sealed class ServerManager : IDisposable
                 new IPEndPoint(IPAddress.Loopback, internalPort),
                 line => LogReceived?.Invoke(line),
                 runtimeRoot,
-                DeviceUsage);
+                DeviceUsage,
+                ModelCallStats);
         }
         catch (Exception ex)
         {
@@ -1482,31 +1487,71 @@ public sealed class ServerManager : IDisposable
         LogReceived?.Invoke(
             $"[HTTP->] POST {url} multipart(model={asrModelId}, file={fileName}, bytes={bytes.Length}, {bytes.Length / 1024.0:F1} KB)");
         var sw = Stopwatch.StartNew();
-        using var resp = await _http.PostAsync(url, form, ct);
-        var body = await resp.Content.ReadAsStringAsync(ct);
-        var status = $"{(int)resp.StatusCode} {resp.ReasonPhrase}";
-        if (!resp.IsSuccessStatusCode)
+        var inputTokens = WavDurationInspector.TryGetDurationSeconds(bytes, out var inputSeconds)
+            ? ModelCallTokenEstimator.EstimateAudioTokens(inputSeconds)
+            : 0;
+        var statsRecorded = false;
+        void RecordCall(bool success, long outputTokens, long? usageInput = null)
         {
-            LogReceived?.Invoke($"[HTTP<-] {status} error={FormatPayloadForLog(body)} ({sw.ElapsedMilliseconds} ms)");
-            throw new InvalidOperationException(IsOutOfMemoryResponse(body)
-                ? $"HTTP {(int)resp.StatusCode}: {L10n.Format("msg.oom_hint", body)}"
-                : $"HTTP {(int)resp.StatusCode}: {body}");
+            if (statsRecorded) return;
+            statsRecorded = true;
+            ModelCallStats.Add(
+                asrModelId,
+                ModelCallStatsService.EndpointTranscription,
+                usageInput is > 0 ? usageInput.Value : inputTokens,
+                outputTokens,
+                sw.Elapsed.TotalMilliseconds,
+                success);
         }
-        LogReceived?.Invoke($"[HTTP<-] {status} body={FormatPayloadForLog(body)} ({sw.ElapsedMilliseconds} ms)");
-
         try
         {
-            using var doc = JsonDocument.Parse(body);
-            if (doc.RootElement.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String)
+            using var resp = await _http.PostAsync(url, form, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            var status = $"{(int)resp.StatusCode} {resp.ReasonPhrase}";
+            if (!resp.IsSuccessStatusCode)
             {
-                return (textProp.GetString() ?? string.Empty).Trim();
+                LogReceived?.Invoke($"[HTTP<-] {status} error={FormatPayloadForLog(body)} ({sw.ElapsedMilliseconds} ms)");
+                RecordCall(false, 0);
+                throw new InvalidOperationException(IsOutOfMemoryResponse(body)
+                    ? $"HTTP {(int)resp.StatusCode}: {L10n.Format("msg.oom_hint", body)}"
+                    : $"HTTP {(int)resp.StatusCode}: {body}");
             }
+            LogReceived?.Invoke($"[HTTP<-] {status} body={FormatPayloadForLog(body)} ({sw.ElapsedMilliseconds} ms)");
+
+            long outputTokens = 0;
+            long? usageInput = null;
+            string? resultText = null;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                if (ModelCallTokenEstimator.TryParseUsage(root, out var usageIn, out var usageOut))
+                {
+                    if (usageIn > 0) usageInput = usageIn;
+                    outputTokens = usageOut;
+                }
+                if (root.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String)
+                {
+                    resultText = (textProp.GetString() ?? string.Empty).Trim();
+                    if (outputTokens <= 0) outputTokens = ModelCallTokenEstimator.EstimateTextTokens(resultText);
+                }
+            }
+            catch
+            {
+                // Fallback to raw response text
+            }
+            if (resultText is null && outputTokens <= 0)
+            {
+                outputTokens = ModelCallTokenEstimator.EstimateTextTokens(body.Trim());
+            }
+            RecordCall(true, outputTokens, usageInput);
+            return resultText ?? body.Trim();
         }
-        catch
+        catch (Exception)
         {
-            // Fallback to raw response text
+            RecordCall(false, 0);
+            throw;
         }
-        return body.Trim();
     }
 
     public void Dispose()
@@ -1515,6 +1560,7 @@ public sealed class ServerManager : IDisposable
         _slotManager.Dispose();
         Stop(silent: true);
         try { DeviceUsage.Dispose(); } catch { }
+        try { ModelCallStats.Dispose(); } catch { }
         Process? tempProc;
         lock (_lock)
         {

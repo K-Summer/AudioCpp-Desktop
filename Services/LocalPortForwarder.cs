@@ -15,6 +15,7 @@ public sealed class LocalPortForwarder : IDisposable
     private readonly Action<string>? _log;
     private readonly string? _ffmpegRoot;
     private readonly DeviceUsageService? _deviceUsage;
+    private readonly ModelCallStatsService? _modelCallStats;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<Socket, byte> _sockets = new();
     private readonly Task _acceptTask;
@@ -28,12 +29,14 @@ public sealed class LocalPortForwarder : IDisposable
         IPEndPoint target,
         Action<string>? log = null,
         string? ffmpegRoot = null,
-        DeviceUsageService? deviceUsage = null)
+        DeviceUsageService? deviceUsage = null,
+        ModelCallStatsService? modelCallStats = null)
     {
         _target = target;
         _log = log;
         _ffmpegRoot = ffmpegRoot;
         _deviceUsage = deviceUsage;
+        _modelCallStats = modelCallStats;
         _listener = CreateListener(port, out var dualStack);
         DualStack = dualStack;
         try
@@ -161,7 +164,7 @@ public sealed class LocalPortForwarder : IDisposable
             // 同时按客户端 IP 记录设备用量（仅统计公共入口流量，不包含后端内部端口探测）
             var deviceIp = GetClientAddress(client.RemoteEndPoint);
             await LocalHttpMp3Proxy.HandleConnectionAsync(
-                client, upstream, _log, _ffmpegRoot, _deviceUsage, deviceIp, ct).ConfigureAwait(false);
+                client, upstream, _log, _ffmpegRoot, _deviceUsage, deviceIp, _modelCallStats, ct).ConfigureAwait(false);
         }
         catch
         {

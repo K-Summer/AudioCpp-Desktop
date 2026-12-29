@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Media;
 using System.Reflection;
@@ -43,6 +44,19 @@ public partial class MainWindow : Window
         Interval = TimeSpan.FromSeconds(1)
     };
     private string? _selectedDeviceId;
+
+    // 模型调用统计面板：事件推送约 250 ms 节流刷新 + 每 5 秒重算时间范围（让超出范围的历史调用自动移出）
+    private readonly ObservableCollection<ModelSummaryRow> _modelSummaryRows = [];
+    private readonly ObservableCollection<ModelCallRow> _modelCallRows = [];
+    private readonly System.Windows.Threading.DispatcherTimer _modelStatsPushTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(250)
+    };
+    private readonly System.Windows.Threading.DispatcherTimer _modelStatsClockTimer = new()
+    {
+        Interval = TimeSpan.FromSeconds(5)
+    };
+    private string _modelStatsRangeTag = "24h";
 
     // _baseCatalog 为 8 个内置精选模型；_embeddedCatalog 为内嵌上游快照；_activeCatalogDoc 为当前生效目录
     private List<ModelEntry> _baseCatalog = ModelCatalog.CreateDefaultCatalog();
@@ -139,12 +153,21 @@ public partial class MainWindow : Window
         VoicesGrid.ItemsSource = _voices;
         DevicesGrid.ItemsSource = _deviceUsageRows;
         DailyUsageGrid.ItemsSource = _dailyUsageRows;
+        ModelSummaryGrid.ItemsSource = _modelSummaryRows;
+        ModelCallsGrid.ItemsSource = _modelCallRows;
+        ModelBarsList.ItemsSource = _modelSummaryRows;
         _deviceUsagePushTimer.Tick += (_, _) =>
         {
             _deviceUsagePushTimer.Stop();
             RefreshDeviceUsage();
         };
         _deviceUsageClockTimer.Tick += (_, _) => RefreshDeviceUsage();
+        _modelStatsPushTimer.Tick += (_, _) =>
+        {
+            _modelStatsPushTimer.Stop();
+            RefreshModelStats();
+        };
+        _modelStatsClockTimer.Tick += (_, _) => RefreshModelStats();
         // 只读日志无需撤销栈，避免 RichTextBox 保留已移除段落的引用
         TxtLogs.IsUndoEnabled = false;
         // 切换回服务页时自动滚动到最新日志
@@ -172,6 +195,15 @@ public partial class MainWindow : Window
                 ScheduleDeviceUsageRefresh();
             });
         };
+        _server.ModelCallStats.Updated += () =>
+        {
+            if (_isShuttingDown) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isShuttingDown || _lightweight) return;
+                ScheduleModelStatsRefresh();
+            });
+        };
 
         LoadSettings();
         L10n.SetLanguage(_settings.Language);
@@ -180,6 +212,7 @@ public partial class MainWindow : Window
         ApplySettingsToUi();
         ApplyLanguage();
         _deviceUsageClockTimer.Start();
+        _modelStatsClockTimer.Start();
         RestoreWindowState();
         ApplyResponsiveLayout(Width, Height);
         _initializing = false;
@@ -278,6 +311,7 @@ public partial class MainWindow : Window
         TabModels.Header = L10n.Get("tab.models");
         TabVoices.Header = L10n.Get("tab.voices");
         TabDevices.Header = L10n.Get("tab.devices");
+        TabModelStats.Header = L10n.Get("tab.model_stats");
         TabAbout.Header = L10n.Get("tab.about");
 
         AboutTitle.Text = baseName;
@@ -460,6 +494,51 @@ public partial class MainWindow : Window
         ColDailySent.Header = L10n.Get("devices.daily.col_sent");
         RefreshDeviceUsage();
 
+        // 模型调用统计面板本地化
+        LblModelStatsTitle.Text = L10n.Get("modelstats.title");
+        TxtModelStatsLiveBadge.Text = L10n.Get("modelstats.live_badge");
+        LblModelStatsRange.Text = L10n.Get("modelstats.range_label");
+        CbiModelRange15m.Content = L10n.Get("modelstats.range.15m");
+        CbiModelRange1h.Content = L10n.Get("modelstats.range.1h");
+        CbiModelRange6h.Content = L10n.Get("modelstats.range.6h");
+        CbiModelRange24h.Content = L10n.Get("modelstats.range.24h");
+        CbiModelRange7d.Content = L10n.Get("modelstats.range.7d");
+        CbiModelRange30d.Content = L10n.Get("modelstats.range.30d");
+        CbiModelRangeAll.Content = L10n.Get("modelstats.range.all");
+        BtnRefreshModelStats.Content = L10n.Get("modelstats.refresh");
+        BtnResetModelStats.Content = L10n.Get("modelstats.reset");
+        TxtModelStatsHint.Text = L10n.Get("modelstats.hint");
+        LblModelCalls.Text = L10n.Get("modelstats.overview.calls");
+        LblModelRate.Text = L10n.Get("modelstats.overview.success_rate");
+        LblModelTokens.Text = L10n.Get("modelstats.overview.tokens");
+        LblModelIo.Text = L10n.Get("modelstats.overview.io_tokens");
+        LblModelLatency.Text = L10n.Get("modelstats.overview.avg_latency");
+        LblModelCount.Text = L10n.Get("modelstats.overview.models");
+        LblModelSummaryTitle.Text = L10n.Get("modelstats.summary_title");
+        TxtModelSummaryHint.Text = L10n.Get("modelstats.summary_hint");
+        ColModelSummaryModel.Header = L10n.Get("modelstats.col.model");
+        ColModelSummaryCalls.Header = L10n.Get("modelstats.col.calls");
+        ColModelSummaryResult.Header = L10n.Get("modelstats.col.result");
+        ColModelSummaryInput.Header = L10n.Get("modelstats.col.input");
+        ColModelSummaryOutput.Header = L10n.Get("modelstats.col.output");
+        ColModelSummaryTotal.Header = L10n.Get("modelstats.col.total");
+        ColModelSummaryLatency.Header = L10n.Get("modelstats.col.latency");
+        ColModelSummaryRate.Header = L10n.Get("modelstats.col.rate");
+        LblModelChartTitle.Text = L10n.Get("modelstats.chart_title");
+        TxtModelChartHint.Text = L10n.Get("modelstats.chart_hint");
+        TxtModelBarsEmpty.Text = L10n.Get("modelstats.chart_empty");
+        LblModelCallsTitle.Text = L10n.Get("modelstats.calls_title");
+        TxtModelCallsHint.Text = L10n.Get("modelstats.calls_hint");
+        ColModelCallTime.Header = L10n.Get("modelstats.calls.col_time");
+        ColModelCallModel.Header = L10n.Get("modelstats.calls.col_model");
+        ColModelCallEndpoint.Header = L10n.Get("modelstats.calls.col_endpoint");
+        ColModelCallInput.Header = L10n.Get("modelstats.calls.col_input");
+        ColModelCallOutput.Header = L10n.Get("modelstats.calls.col_output");
+        ColModelCallTotal.Header = L10n.Get("modelstats.calls.col_total");
+        ColModelCallLatency.Header = L10n.Get("modelstats.calls.col_latency");
+        ColModelCallStatus.Header = L10n.Get("modelstats.calls.col_status");
+        RefreshModelStats();
+
         if (_trayShowItem is not null) _trayShowItem.Text = L10n.Get("tray.show");
         if (_trayWebItem is not null) _trayWebItem.Text = L10n.Get("tray.webui");
         if (_trayExitItem is not null) _trayExitItem.Text = L10n.Get("tray.exit");
@@ -516,6 +595,8 @@ public partial class MainWindow : Window
         _forceExit = true;
         _deviceUsageClockTimer.Stop();
         _deviceUsagePushTimer.Stop();
+        _modelStatsClockTimer.Stop();
+        _modelStatsPushTimer.Stop();
 
         foreach (var cts in _downloadTokens.Values)
         {
@@ -674,6 +755,8 @@ public partial class MainWindow : Window
         _touchCursorRestoreTimer.Stop();
         _deviceUsageClockTimer.Stop();
         _deviceUsagePushTimer.Stop();
+        _modelStatsClockTimer.Stop();
+        _modelStatsPushTimer.Stop();
         _activeTouchIds.Clear();
         ReleaseTouchCursor();
         _logScrollPending = false;
@@ -694,6 +777,8 @@ public partial class MainWindow : Window
         CaptureGridContext(ModelGridAsr);
         CaptureGridContext(VoicesGrid);
         CaptureGridContext(DevicesGrid);
+        CaptureGridContext(ModelSummaryGrid);
+        CaptureGridContext(ModelCallsGrid);
         _lightweightVoicesSelection = VoicesGrid.SelectedIndex;
         _selectedDeviceId = (DevicesGrid.SelectedItem as DeviceUsageRow)?.DeviceId;
 
@@ -704,6 +789,9 @@ public partial class MainWindow : Window
         VoicesGrid.ItemsSource = null;
         DevicesGrid.ItemsSource = null;
         DailyUsageGrid.ItemsSource = null;
+        ModelSummaryGrid.ItemsSource = null;
+        ModelCallsGrid.ItemsSource = null;
+        ModelBarsList.ItemsSource = null;
         InstalledModelChips.ItemsSource = null;
         TxtLogs.Document = CreateLogDocument();
 
@@ -725,6 +813,9 @@ public partial class MainWindow : Window
         VoicesGrid.ItemsSource = _voices;
         DevicesGrid.ItemsSource = _deviceUsageRows;
         DailyUsageGrid.ItemsSource = _dailyUsageRows;
+        ModelSummaryGrid.ItemsSource = _modelSummaryRows;
+        ModelCallsGrid.ItemsSource = _modelCallRows;
+        ModelBarsList.ItemsSource = _modelSummaryRows;
         _selectedDeviceId = restoreDeviceId;
         if (_lightweightVoicesSelection >= 0 && _lightweightVoicesSelection < _voices.Count)
         {
@@ -735,7 +826,9 @@ public partial class MainWindow : Window
         RestoreGridContext();
         RebuildLogDocument();
         _deviceUsageClockTimer.Start();
+        _modelStatsClockTimer.Start();
         RefreshDeviceUsage();
+        RefreshModelStats();
         if (_selectedDeviceId is not null)
         {
             var selected = _deviceUsageRows.FirstOrDefault(row =>
@@ -936,6 +1029,200 @@ public partial class MainWindow : Window
         ColDevWavShare.Width = new GridLength(wav, GridUnitType.Star);
         ColDevMp3Share.Width = new GridLength(mp3, GridUnitType.Star);
         ColDevOtherShare.Width = new GridLength(other, GridUnitType.Star);
+    }
+
+    private void ModelStatsRange_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing) return;
+        if (CmbModelStatsRange.SelectedItem is ComboBoxItem { Tag: string tag } && !string.IsNullOrWhiteSpace(tag))
+        {
+            _modelStatsRangeTag = tag;
+        }
+        RefreshModelStats();
+    }
+
+    private void RefreshModelStats_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshModelStats();
+    }
+
+    private void ResetModelStats_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = System.Windows.MessageBox.Show(
+            this,
+            L10n.Get("modelstats.reset_confirm_body"),
+            L10n.Get("modelstats.reset_confirm_title"),
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+        _server.ModelCallStats.Reset();
+        RefreshModelStats();
+    }
+
+    private void ScheduleModelStatsRefresh()
+    {
+        if (_lightweight || _isShuttingDown) return;
+        if (_modelStatsPushTimer.IsEnabled) return;
+        _modelStatsPushTimer.Start();
+    }
+
+    private (DateTime? FromUtc, DateTime? ToUtc) ResolveModelStatsRange()
+    {
+        var now = DateTime.UtcNow;
+        return _modelStatsRangeTag switch
+        {
+            "15m" => (now.AddMinutes(-15), null),
+            "1h" => (now.AddHours(-1), null),
+            "6h" => (now.AddHours(-6), null),
+            "7d" => (now.AddDays(-7), null),
+            "30d" => (now.AddDays(-30), null),
+            "all" => (null, null),
+            _ => (now.AddHours(-24), null)
+        };
+    }
+
+    private void RefreshModelStats()
+    {
+        if (_lightweight || _isShuttingDown) return;
+        var (fromUtc, toUtc) = ResolveModelStatsRange();
+        var snapshot = _server.ModelCallStats.Query(fromUtc, toUtc);
+        UpdateModelStatsOverview(snapshot);
+        SyncModelSummaryRows(snapshot);
+        SyncModelCallRows(snapshot);
+        UpdateModelStatsScopeText(fromUtc, toUtc, snapshot);
+    }
+
+    private void UpdateModelStatsOverview(ModelCallStatsSnapshot snapshot)
+    {
+        TxtModelCallsValue.Text = ModelStatsFormat.Count(snapshot.MatchedCalls);
+        TxtModelCallsSub.Text = L10n.Format("modelstats.calls_sub",
+            ModelStatsFormat.Count(snapshot.SuccessCalls), ModelStatsFormat.Count(snapshot.FailureCalls));
+        TxtModelRateValue.Text = snapshot.MatchedCalls > 0 ? ModelStatsFormat.Rate(snapshot.SuccessRate) : "—";
+        TxtModelRateSub.Text = L10n.Get("modelstats.success_rate_sub");
+        TxtModelTokensValue.Text = ModelStatsFormat.Count(snapshot.TotalTokens);
+        TxtModelTokensSub.Text = L10n.Get("modelstats.tokens_sub");
+        TxtModelIoValue.Text = $"{ModelStatsFormat.Count(snapshot.InputTokens)} / {ModelStatsFormat.Count(snapshot.OutputTokens)}";
+        TxtModelIoSub.Text = L10n.Get("modelstats.io_sub");
+        TxtModelLatencyValue.Text = snapshot.SuccessCalls > 0 ? ModelStatsFormat.Latency(snapshot.AverageLatencyMs, true) : "—";
+        TxtModelLatencySub.Text = L10n.Get("modelstats.latency_sub");
+        TxtModelCountValue.Text = snapshot.Models.Count.ToString(CultureInfo.InvariantCulture);
+        TxtModelCountSub.Text = L10n.Get("modelstats.models_sub");
+    }
+
+    private void SyncModelSummaryRows(ModelCallStatsSnapshot snapshot)
+    {
+        var existing = new Dictionary<string, ModelSummaryRow>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in _modelSummaryRows)
+        {
+            existing[row.Model] = row;
+        }
+
+        var incoming = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var summary in snapshot.Models)
+        {
+            incoming.Add(summary.Model);
+            if (existing.TryGetValue(summary.Model, out var row))
+            {
+                row.Update(summary, snapshot.MatchedCalls, snapshot.TotalTokens);
+            }
+            else
+            {
+                row = new ModelSummaryRow(summary, snapshot.MatchedCalls, snapshot.TotalTokens);
+                _modelSummaryRows.Add(row);
+                existing[summary.Model] = row;
+            }
+        }
+        for (var i = _modelSummaryRows.Count - 1; i >= 0; i--)
+        {
+            if (!incoming.Contains(_modelSummaryRows[i].Model))
+            {
+                _modelSummaryRows.RemoveAt(i);
+            }
+        }
+        // 按快照顺序（调用次数降序）排列，已有行尽量原位更新
+        for (var i = 0; i < snapshot.Models.Count && i < _modelSummaryRows.Count; i++)
+        {
+            var wanted = snapshot.Models[i].Model;
+            if (string.Equals(_modelSummaryRows[i].Model, wanted, StringComparison.OrdinalIgnoreCase)) continue;
+            var targetIndex = -1;
+            for (var j = i + 1; j < _modelSummaryRows.Count; j++)
+            {
+                if (string.Equals(_modelSummaryRows[j].Model, wanted, StringComparison.OrdinalIgnoreCase))
+                {
+                    targetIndex = j;
+                    break;
+                }
+            }
+            if (targetIndex >= 0) _modelSummaryRows.Move(targetIndex, i);
+        }
+
+        double maxCalls = 0;
+        long maxTokens = 0;
+        foreach (var row in _modelSummaryRows)
+        {
+            maxCalls = Math.Max(maxCalls, row.Calls);
+            maxTokens = Math.Max(maxTokens, row.TotalTokens);
+        }
+        foreach (var row in _modelSummaryRows)
+        {
+            row.UpdateBars(maxCalls, maxTokens);
+        }
+        TxtModelBarsEmpty.Visibility = _modelSummaryRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ModelBarsList.Visibility = _modelSummaryRows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void SyncModelCallRows(ModelCallStatsSnapshot snapshot)
+    {
+        var existing = new Dictionary<long, ModelCallRow>();
+        foreach (var row in _modelCallRows)
+        {
+            existing[row.Id] = row;
+        }
+
+        var incoming = new HashSet<long>();
+        var desired = new List<ModelCallRow>(snapshot.Calls.Count);
+        foreach (var record in snapshot.Calls)
+        {
+            incoming.Add(record.Id);
+            if (existing.TryGetValue(record.Id, out var row))
+            {
+                row.Update(record);
+                desired.Add(row);
+            }
+            else
+            {
+                desired.Add(new ModelCallRow(record));
+            }
+        }
+
+        for (var i = _modelCallRows.Count - 1; i >= 0; i--)
+        {
+            if (!incoming.Contains(_modelCallRows[i].Id))
+            {
+                _modelCallRows.RemoveAt(i);
+            }
+        }
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var target = desired[i];
+            if (i < _modelCallRows.Count && ReferenceEquals(_modelCallRows[i], target)) continue;
+            var currentIndex = _modelCallRows.IndexOf(target);
+            if (currentIndex >= 0) _modelCallRows.Move(currentIndex, i);
+            else _modelCallRows.Insert(i, target);
+        }
+    }
+
+    private void UpdateModelStatsScopeText(DateTime? fromUtc, DateTime? toUtc, ModelCallStatsSnapshot snapshot)
+    {
+        var updated = snapshot.GeneratedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        if (!fromUtc.HasValue)
+        {
+            TxtModelStatsUpdated.Text = L10n.Format("modelstats.scope_all", updated);
+            return;
+        }
+        var fromLocal = fromUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        var toLocal = (toUtc ?? snapshot.GeneratedAtUtc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        TxtModelStatsUpdated.Text = L10n.Format("modelstats.scope_range", fromLocal, toLocal, updated);
     }
 
     private void CaptureGridContext(DataGrid grid)

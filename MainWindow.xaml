@@ -1058,7 +1058,219 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!-- Tab 5: About -->
+            <!-- Tab 5: Model Call Statistics -->
+            <TabItem x:Name="TabModelStats" Header="模型调用统计">
+                <ScrollViewer Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <!-- 顶部总览与时间范围筛选 -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,10" Padding="14,12">
+                            <StackPanel>
+                                <DockPanel LastChildFill="False" Margin="0,0,0,6">
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LblModelStatsTitle" Style="{StaticResource SectionTitle}" Text="模型调用统计" VerticalAlignment="Center"/>
+                                        <Border Style="{StaticResource PillBadgeBlue}" Margin="10,0,0,0">
+                                            <TextBlock x:Name="TxtModelStatsLiveBadge" Text="实时推送 · 按时间范围筛选" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LblModelStatsRange" Style="{StaticResource FieldLabel}" Text="时间范围：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <ComboBox x:Name="CmbModelStatsRange" Style="{StaticResource InputComboBox}" Width="140" Margin="0,0,6,0"
+                                                  SelectionChanged="ModelStatsRange_SelectionChanged">
+                                            <ComboBoxItem x:Name="CbiModelRange15m" Content="最近 15 分钟" Tag="15m"/>
+                                            <ComboBoxItem x:Name="CbiModelRange1h" Content="最近 1 小时" Tag="1h"/>
+                                            <ComboBoxItem x:Name="CbiModelRange6h" Content="最近 6 小时" Tag="6h"/>
+                                            <ComboBoxItem x:Name="CbiModelRange24h" Content="最近 24 小时" Tag="24h" IsSelected="True"/>
+                                            <ComboBoxItem x:Name="CbiModelRange7d" Content="最近 7 天" Tag="7d"/>
+                                            <ComboBoxItem x:Name="CbiModelRange30d" Content="最近 30 天" Tag="30d"/>
+                                            <ComboBoxItem x:Name="CbiModelRangeAll" Content="全部记录" Tag="all"/>
+                                        </ComboBox>
+                                        <Button x:Name="BtnRefreshModelStats" Content="立即刷新" Style="{StaticResource SmallButton}" Padding="10,4" Margin="0,0,6,0" Click="RefreshModelStats_Click"/>
+                                        <Button x:Name="BtnResetModelStats" Content="重置统计" Style="{StaticResource DangerButton}" Padding="10,4" MinHeight="28" FontSize="12" Click="ResetModelStats_Click"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBlock x:Name="TxtModelStatsHint" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                           Text="记录每次 /v1/audio/speech 与 /v1/audio/transcriptions 模型调用的模型名称、时间、输入/输出 token、响应耗时与成功/失败状态；token 优先采用响应中的 usage，缺失时按统一规则估算（文本 CJK 一字一 token、ASCII 每 4 字符约 1 token；音频 25 token/秒）。记录最多保留 30 天、5000 条，并持久化到本地。"/>
+                                <UniformGrid Columns="3">
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblModelCalls" Style="{StaticResource HintText}" FontSize="11" Text="总调用次数"/>
+                                            <TextBlock x:Name="TxtModelCallsValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="0"/>
+                                            <TextBlock x:Name="TxtModelCallsSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="成功 0 · 失败 0"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblModelRate" Style="{StaticResource HintText}" FontSize="11" Text="成功率"/>
+                                            <TextBlock x:Name="TxtModelRateValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource AccentGreen}" Margin="0,1,0,0" Text="—"/>
+                                            <TextBlock x:Name="TxtModelRateSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="成功调用 / 总调用"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblModelTokens" Style="{StaticResource HintText}" FontSize="11" Text="总 Token 消耗"/>
+                                            <TextBlock x:Name="TxtModelTokensValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}" Margin="0,1,0,0" Text="0"/>
+                                            <TextBlock x:Name="TxtModelTokensSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="输入 + 输出 · usage 优先，缺失时估算"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblModelIo" Style="{StaticResource HintText}" FontSize="11" Text="输入 / 输出 Token"/>
+                                            <TextBlock x:Name="TxtModelIoValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="0 / 0"/>
+                                            <TextBlock x:Name="TxtModelIoSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="输入 token / 输出 token"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblModelLatency" Style="{StaticResource HintText}" FontSize="11" Text="平均响应时间"/>
+                                            <TextBlock x:Name="TxtModelLatencyValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="—"/>
+                                            <TextBlock x:Name="TxtModelLatencySub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="仅统计成功调用"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="LblModelCount" Style="{StaticResource HintText}" FontSize="11" Text="模型数量"/>
+                                            <TextBlock x:Name="TxtModelCountValue" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" Text="0"/>
+                                            <TextBlock x:Name="TxtModelCountSub" Style="{StaticResource HintText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis" Text="当前时间范围内的活跃模型"/>
+                                        </StackPanel>
+                                    </Border>
+                                </UniformGrid>
+                                <TextBlock x:Name="TxtModelStatsUpdated" Style="{StaticResource HintText}" FontSize="10.5" Margin="0,2,0,0" Text="时间范围：全部记录"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 模型维度汇总表 -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,10" Padding="14,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,6">
+                                    <TextBlock x:Name="LblModelSummaryTitle" DockPanel.Dock="Left" Style="{StaticResource SectionTitle}" FontSize="13.5" Text="按模型汇总"/>
+                                    <TextBlock x:Name="TxtModelSummaryHint" DockPanel.Dock="Right" Style="{StaticResource HintText}" VerticalAlignment="Center" Text="按调用次数降序；点击表头可排序"/>
+                                </DockPanel>
+                                <DataGrid x:Name="ModelSummaryGrid" Grid.Row="1" Height="166"
+                                          AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                                          ScrollViewer.PanningMode="Both"
+                                          IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                          EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                                          RowHeight="28" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}"
+                                          SelectionMode="Single" SelectionUnit="FullRow"
+                                          ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn x:Name="ColModelSummaryModel" Header="模型" Binding="{Binding Model}" Width="190"/>
+                                        <DataGridTextColumn x:Name="ColModelSummaryCalls" Header="调用次数" Binding="{Binding CallsText}" Width="82"/>
+                                        <DataGridTextColumn x:Name="ColModelSummaryResult" Header="成功 / 失败" Binding="{Binding SuccessFailuresText}" Width="96"/>
+                                        <DataGridTextColumn x:Name="ColModelSummaryInput" Header="输入 Token" Binding="{Binding InputTokensText}" Width="96"/>
+                                        <DataGridTextColumn x:Name="ColModelSummaryOutput" Header="输出 Token" Binding="{Binding OutputTokensText}" Width="96"/>
+                                        <DataGridTextColumn x:Name="ColModelSummaryTotal" Header="总 Token" Binding="{Binding TotalTokensText}" Width="96"/>
+                                        <DataGridTextColumn x:Name="ColModelSummaryLatency" Header="平均响应" Binding="{Binding AvgLatencyText}" Width="96"/>
+                                        <DataGridTextColumn x:Name="ColModelSummaryRate" Header="成功率" Binding="{Binding SuccessRateText}" Width="80"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+                        </Border>
+
+                        <!-- 可视化对比 -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,10" Padding="14,10">
+                            <StackPanel>
+                                <DockPanel LastChildFill="False" Margin="0,0,0,8">
+                                    <TextBlock x:Name="LblModelChartTitle" DockPanel.Dock="Left" Style="{StaticResource SectionTitle}" FontSize="13.5" Text="模型使用情况对比"/>
+                                    <TextBlock x:Name="TxtModelChartHint" DockPanel.Dock="Right" Style="{StaticResource HintText}" VerticalAlignment="Center" Text="条形长度按当前范围内各模型最大值归一化"/>
+                                </DockPanel>
+                                <TextBlock x:Name="TxtModelBarsEmpty" Style="{StaticResource HintText}" Margin="0,4,0,6" TextWrapping="Wrap"
+                                           Text="当前时间范围内暂无模型调用记录。"/>
+                                <ItemsControl x:Name="ModelBarsList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,7">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="190"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto" MinWidth="170"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding Model}" ToolTip="{Binding Model}"
+                                                           FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"
+                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock Text="{Binding CallsLabel}" FontSize="10.5" Foreground="{StaticResource TextSecondary}"
+                                                                   Width="54" DockPanel.Dock="Left" VerticalAlignment="Center"/>
+                                                        <Border Background="{StaticResource AccentBlue}" CornerRadius="3" Height="10"
+                                                                Width="{Binding CallsBarWidth}" HorizontalAlignment="Left"/>
+                                                    </DockPanel>
+                                                    <DockPanel>
+                                                        <TextBlock Text="{Binding TokensLabel}" FontSize="10.5" Foreground="{StaticResource TextSecondary}"
+                                                                   Width="54" DockPanel.Dock="Left" VerticalAlignment="Center"/>
+                                                        <Border Background="{StaticResource AccentGreen}" CornerRadius="3" Height="10"
+                                                                Width="{Binding TokensBarWidth}" HorizontalAlignment="Left"/>
+                                                    </DockPanel>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding CallsShareText}" FontSize="11" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding TokensShareText}" FontSize="11" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding SpeedText}" FontSize="10.5" Foreground="{StaticResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 最近调用明细 -->
+                        <Border Style="{StaticResource CardBorder}" Padding="14,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,6">
+                                    <TextBlock x:Name="LblModelCallsTitle" DockPanel.Dock="Left" Style="{StaticResource SectionTitle}" FontSize="13.5" Text="最近调用明细"/>
+                                    <TextBlock x:Name="TxtModelCallsHint" DockPanel.Dock="Right" Style="{StaticResource HintText}" VerticalAlignment="Center" Text="按调用时间倒序，最多显示 300 条"/>
+                                </DockPanel>
+                                <DataGrid x:Name="ModelCallsGrid" Grid.Row="1" Height="196"
+                                          AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                                          ScrollViewer.PanningMode="Both"
+                                          IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                          EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                                          RowHeight="26" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}"
+                                          SelectionMode="Single" SelectionUnit="FullRow"
+                                          ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn x:Name="ColModelCallTime" Header="调用时间" Binding="{Binding TimeText}" Width="132"/>
+                                        <DataGridTextColumn x:Name="ColModelCallModel" Header="模型" Binding="{Binding Model}" Width="190"/>
+                                        <DataGridTextColumn x:Name="ColModelCallEndpoint" Header="端点" Binding="{Binding EndpointText}" Width="88"/>
+                                        <DataGridTextColumn x:Name="ColModelCallInput" Header="输入 Token" Binding="{Binding InputTokensText}" Width="86"/>
+                                        <DataGridTextColumn x:Name="ColModelCallOutput" Header="输出 Token" Binding="{Binding OutputTokensText}" Width="86"/>
+                                        <DataGridTextColumn x:Name="ColModelCallTotal" Header="总 Token" Binding="{Binding TotalTokensText}" Width="86"/>
+                                        <DataGridTextColumn x:Name="ColModelCallLatency" Header="响应耗时" Binding="{Binding LatencyText}" Width="86"/>
+                                        <DataGridTemplateColumn x:Name="ColModelCallStatus" Header="状态" Width="72">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Border x:Name="ModelStatusBadge" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                            Background="{StaticResource AccentGreenSoft}" BorderBrush="{StaticResource AccentGreenBorder}" BorderThickness="1" CornerRadius="9" Padding="7,1">
+                                                        <TextBlock x:Name="ModelStatusText" Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentGreen}"/>
+                                                    </Border>
+                                                    <DataTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSuccess}" Value="False">
+                                                            <Setter TargetName="ModelStatusBadge" Property="Background" Value="{StaticResource AccentRedSoft}"/>
+                                                            <Setter TargetName="ModelStatusBadge" Property="BorderBrush" Value="{StaticResource AccentRedBorder}"/>
+                                                            <Setter TargetName="ModelStatusText" Property="Foreground" Value="{StaticResource AccentRed}"/>
+                                                        </DataTrigger>
+                                                    </DataTemplate.Triggers>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 6: About -->
             <TabItem x:Name="TabAbout" Header="关于">
                 <Border Style="{StaticResource CardBorder}" Margin="0,10,0,0" Padding="24,22">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">

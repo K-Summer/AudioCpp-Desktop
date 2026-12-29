@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -20,6 +21,8 @@ internal static class LocalHttpMp3Proxy
 {
     private const int MaxHeaderBytes = 64 * 1024;
     private const int MaxBodyBytes = 8 * 1024 * 1024;
+    private const int MaxTranscriptionBodyBytes = 64 * 1024 * 1024;
+    private const int MaxTranscriptionResponseBytes = 8 * 1024 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -48,13 +51,14 @@ internal static class LocalHttpMp3Proxy
         string? ffmpegRoot,
         DeviceUsageService? usage,
         string? deviceIp,
+        ModelCallStatsService? modelStats,
         CancellationToken ct)
     {
         var traffic = new ConnectionTraffic();
         try
         {
             await HandleConnectionCoreAsync(
-                client, upstream, log, ffmpegRoot, usage, deviceIp, traffic, ct).ConfigureAwait(false);
+                client, upstream, log, ffmpegRoot, usage, deviceIp, modelStats, traffic, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -72,6 +76,7 @@ internal static class LocalHttpMp3Proxy
         string? ffmpegRoot,
         DeviceUsageService? usage,
         string? deviceIp,
+        ModelCallStatsService? modelStats,
         ConnectionTraffic traffic,
         CancellationToken ct)
     {
@@ -88,17 +93,28 @@ internal static class LocalHttpMp3Proxy
         if (headerData is null || headerData.Length == 0) return;
 
         var headerEnd = IndexOfHeaderEnd(headerData);
-        if (headerEnd < 0
-            || !TryParseRequest(headerData.AsSpan(0, headerEnd), out var request)
-            || !IsSpeechRequest(request))
+        if (headerEnd < 0 || !TryParseRequest(headerData.AsSpan(0, headerEnd), out var request))
         {
-            await ForwardRawAsync(client, upstream, headerData, traffic, ct).ConfigureAwait(false);
+            await ForwardRawAsync(client, upstream, headerData, traffic, null, null, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (IsTranscriptionRequest(request))
+        {
+            await HandleTranscriptionRequestAsync(
+                client, upstream, headerData, headerEnd, request, log, modelStats, traffic, connectionSw, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (!IsSpeechRequest(request))
+        {
+            await ForwardRawAsync(client, upstream, headerData, traffic, null, null, ct).ConfigureAwait(false);
             return;
         }
 
         // 仅对 /v1/audio/speech 请求统计 TTS 调用；连接级流量在 finally 中统一写入
-        var call = !string.IsNullOrWhiteSpace(deviceIp) && usage is not null
-            ? new TtsCallContext(usage, deviceIp, connectionSw)
+        var call = !string.IsNullOrWhiteSpace(deviceIp) || modelStats is not null
+            ? new TtsCallContext(usage, modelStats, deviceIp, connectionSw)
             : null;
 
         async Task WriteSpeechErrorAsync(
@@ -169,12 +185,23 @@ internal static class LocalHttpMp3Proxy
             json = null;
         }
 
+        string? model = null;
+        string? inputText = null;
+        if (json is not null)
+        {
+            model = TryGetJsonString(json, "model");
+            inputText = TryGetJsonString(json, "input") ?? TryGetJsonString(json, "text");
+        }
+        call?.ConfigureModel(model, ModelCallTokenEstimator.EstimateTextTokens(inputText));
         call?.SetFormat(format);
 
         if (json is null || format != MediaConverter.Mp3Format)
         {
+            var responseTap = call is not null ? new SpeechResponseTap(call, format) : null;
+            Action? sendFailed = call is null ? null : call.RecordFailure;
             await ForwardRawRequestAsync(
-                client, upstream, headerData, headerEnd + 4, body, call, format, traffic, ct).ConfigureAwait(false);
+                client, upstream, headerData, headerEnd + 4, body,
+                responseTap, sendFailed, traffic, ct).ConfigureAwait(false);
             return;
         }
 
@@ -273,6 +300,8 @@ internal static class LocalHttpMp3Proxy
             summary = info.Summary;
             mp3DurationSeconds = info.DurationSeconds;
         }
+        var headerDurationSeconds = ParseAudioDurationHeader(upstreamResponse.Headers);
+        if (headerDurationSeconds > mp3DurationSeconds) mp3DurationSeconds = headerDurationSeconds;
         log?.Invoke(
             $"[MP3] /v1/audio/speech response_format=mp3 -> audio/mpeg " +
             $"wav={upstreamResponse.Body.Length} bytes, mp3={mp3Bytes.Length} bytes, {sw.ElapsedMilliseconds} ms, {summary}");
@@ -290,6 +319,349 @@ internal static class LocalHttpMp3Proxy
         var query = target.IndexOf('?');
         var path = query >= 0 ? target[..query] : target;
         return string.Equals(path, "/v1/audio/speech", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsTranscriptionRequest(ParsedRequest request)
+    {
+        if (!string.Equals(request.Method, "POST", StringComparison.OrdinalIgnoreCase)) return false;
+        var target = request.Target;
+        var query = target.IndexOf('?');
+        var path = query >= 0 ? target[..query] : target;
+        return string.Equals(path, "/v1/audio/transcriptions", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 处理 POST /v1/audio/transcriptions：解析 multipart 请求体中的模型名与音频时长用于统计，
+    /// 随后将请求原样转发，并通过响应观察器读取 JSON text 与状态码记录模型调用。
+    /// </summary>
+    private static async Task HandleTranscriptionRequestAsync(
+        Socket client,
+        Socket upstream,
+        byte[] headerData,
+        int headerEnd,
+        ParsedRequest request,
+        Action<string>? log,
+        ModelCallStatsService? modelStats,
+        ConnectionTraffic traffic,
+        Stopwatch connectionSw,
+        CancellationToken ct)
+    {
+        if (modelStats is null)
+        {
+            await ForwardRawAsync(client, upstream, headerData, traffic, null, null, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var call = new TranscriptionCallContext(modelStats, connectionSw);
+
+        async Task WriteErrorAsync(int statusCode, string errorType, string code, string message)
+        {
+            await WriteOpenAiErrorAsync(
+                client, statusCode, errorType, code, null, message, traffic, ct).ConfigureAwait(false);
+            call.RecordFailure();
+        }
+
+        if (!request.Chunked && (request.ContentLength < 0 || request.ContentLength > MaxTranscriptionBodyBytes))
+        {
+            if (request.ContentLength > MaxTranscriptionBodyBytes)
+            {
+                await WriteErrorAsync(
+                    413, "invalid_request_error", "request_too_large",
+                    $"Request body exceeds the {MaxTranscriptionBodyBytes / (1024 * 1024)} MiB limit.").ConfigureAwait(false);
+                return;
+            }
+            // 无 Content-Length 且非 chunked：直接透传，不做统计
+            await ForwardRawAsync(client, upstream, headerData, traffic, null, null, ct).ConfigureAwait(false);
+            return;
+        }
+
+        byte[] body;
+        try
+        {
+            body = request.Chunked
+                ? await ReadChunkedRequestBodyAsync(client, headerData, headerEnd + 4, traffic, ct).ConfigureAwait(false)
+                : await ReadRequestBodyAsync(client, headerData, headerEnd + 4, request.ContentLength, traffic, ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            await WriteErrorAsync(
+                408, "invalid_request_error", "request_timeout",
+                "Timed out while reading the request body.").ConfigureAwait(false);
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (ex is IOException && ex.Message.Contains("limit", StringComparison.OrdinalIgnoreCase))
+            {
+                await WriteErrorAsync(
+                    413, "invalid_request_error", "request_too_large",
+                    $"Request body exceeds the {MaxTranscriptionBodyBytes / (1024 * 1024)} MiB limit.").ConfigureAwait(false);
+            }
+            else
+            {
+                call.RecordFailure();
+            }
+            return;
+        }
+
+        var contentType = FindRequestHeader(headerData, headerEnd, "Content-Type");
+        string? model = null;
+        byte[]? audioFile = null;
+        try
+        {
+            ParseTranscriptionMultipart(body, contentType, out model, out audioFile);
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"[ASR] multipart 解析失败: {ex.Message}");
+        }
+
+        long inputTokens = 0;
+        if (audioFile is not null && WavDurationInspector.TryGetDurationSeconds(audioFile, out var audioSeconds))
+        {
+            inputTokens = ModelCallTokenEstimator.EstimateAudioTokens(audioSeconds);
+        }
+        call.Configure(model, inputTokens);
+
+        var responseTap = new TranscriptionResponseTap(call);
+        Action sendFailed = call.RecordFailure;
+
+        if (request.Chunked)
+        {
+            var rebuiltHead = BuildUpstreamRequestHead(headerData, headerEnd, body.Length);
+            await ForwardRawRequestAsync(
+                client, upstream, rebuiltHead, rebuiltHead.Length, body,
+                responseTap, sendFailed, traffic, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            await ForwardRawRequestAsync(
+                client, upstream, headerData, headerEnd + 4, body,
+                responseTap, sendFailed, traffic, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<byte[]> ReadChunkedRequestBodyAsync(
+        Socket client,
+        byte[] headerData,
+        int bodyStart,
+        ConnectionTraffic traffic,
+        CancellationToken ct)
+    {
+        var decoder = new ChunkedBodyDecoder();
+        using var ms = new MemoryStream();
+
+        var buffered = Math.Max(0, headerData.Length - bodyStart);
+        if (buffered > 0)
+        {
+            if (FeedChunkedRequestBody(decoder, ms, headerData, bodyStart, buffered))
+            {
+                throw new IOException("Chunked request body exceeds limit.");
+            }
+        }
+
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            while (!decoder.IsComplete)
+            {
+                var read = await client.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, ct)
+                    .AsTask()
+                    .WaitAsync(TimeSpan.FromSeconds(60), ct)
+                    .ConfigureAwait(false);
+                if (read <= 0) throw new EndOfStreamException("Client closed the connection before sending the full request body.");
+                traffic.AddReceived(read);
+                if (FeedChunkedRequestBody(decoder, ms, buffer, 0, read))
+                {
+                    throw new IOException("Chunked request body exceeds limit.");
+                }
+            }
+            return ms.ToArray();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static bool FeedChunkedRequestBody(
+        ChunkedBodyDecoder decoder, MemoryStream output, byte[] data, int offset, int count)
+    {
+        var exceeded = false;
+        void OnData(ReadOnlySpan<byte> chunk)
+        {
+            if (exceeded || chunk.Length == 0) return;
+            if (output.Length + chunk.Length > MaxTranscriptionBodyBytes)
+            {
+                exceeded = true;
+                return;
+            }
+            output.Write(chunk);
+        }
+        ReadOnlySpanAction onData = OnData;
+        decoder.Feed(data.AsSpan(offset, count), onData);
+        return exceeded;
+    }
+
+    private static string? FindRequestHeader(byte[] headerData, int headerEnd, string name)
+    {
+        var text = Encoding.Latin1.GetString(headerData, 0, headerEnd);
+        var lines = text.Split("\r\n", StringSplitOptions.None);
+        for (var i = 1; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (line.Length == 0) break;
+            var colon = line.IndexOf(':');
+            if (colon <= 0) continue;
+            if (string.Equals(line[..colon].Trim(), name, StringComparison.OrdinalIgnoreCase))
+            {
+                return line[(colon + 1)..].Trim();
+            }
+        }
+        return null;
+    }
+
+    private static void ParseTranscriptionMultipart(
+        byte[] body, string? contentType, out string? model, out byte[]? audioFile)
+    {
+        model = null;
+        audioFile = null;
+        var boundary = ExtractBoundary(contentType);
+        if (string.IsNullOrEmpty(boundary) || body.Length == 0) return;
+
+        var delimiter = Encoding.ASCII.GetBytes("--" + boundary);
+        var separator = "\r\n\r\n"u8.ToArray();
+        var pos = IndexOfBytes(body, delimiter, 0);
+        if (pos < 0) return;
+        pos += delimiter.Length;
+
+        while (pos < body.Length)
+        {
+            // 结束标记 "--"
+            if (pos + 1 < body.Length && body[pos] == '-' && body[pos + 1] == '-') break;
+            if (pos + 1 < body.Length && body[pos] == '\r' && body[pos + 1] == '\n') pos += 2;
+            else if (pos < body.Length && body[pos] == '\n') pos += 1;
+
+            var headerEnd = IndexOfBytes(body, separator, pos);
+            if (headerEnd < 0) break;
+            var headersText = Encoding.UTF8.GetString(body, pos, headerEnd - pos);
+            var contentStart = headerEnd + separator.Length;
+
+            var nextMarker = Encoding.ASCII.GetBytes("\r\n--" + boundary);
+            var next = IndexOfBytes(body, nextMarker, contentStart);
+            var contentEnd = next >= 0 ? next : body.Length;
+            var contentLength = Math.Max(0, contentEnd - contentStart);
+
+            ParseContentDisposition(headersText, out var fieldName, out var hasFileName);
+            if (!hasFileName && string.Equals(fieldName, "model", StringComparison.OrdinalIgnoreCase))
+            {
+                model = Encoding.UTF8.GetString(body, contentStart, contentLength).Trim();
+            }
+            else if (audioFile is null
+                     && (hasFileName
+                         || string.Equals(fieldName, "file", StringComparison.OrdinalIgnoreCase)
+                         || string.Equals(fieldName, "audio", StringComparison.OrdinalIgnoreCase)))
+            {
+                audioFile = new byte[contentLength];
+                if (contentLength > 0) Buffer.BlockCopy(body, contentStart, audioFile, 0, contentLength);
+            }
+
+            if (next < 0) break;
+            pos = next + nextMarker.Length;
+        }
+    }
+
+    private static void ParseContentDisposition(string headersText, out string? name, out bool hasFileName)
+    {
+        name = null;
+        hasFileName = false;
+        var lines = headersText.Split("\r\n", StringSplitOptions.None);
+        foreach (var line in lines)
+        {
+            var colon = line.IndexOf(':');
+            if (colon <= 0) continue;
+            if (!string.Equals(line[..colon].Trim(), "Content-Disposition", StringComparison.OrdinalIgnoreCase)) continue;
+            var value = line[(colon + 1)..];
+            name = ExtractQuotedParameter(value, "name");
+            var fileName = ExtractQuotedParameter(value, "filename");
+            hasFileName = !string.IsNullOrEmpty(fileName);
+            return;
+        }
+    }
+
+    private static string? ExtractBoundary(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType)) return null;
+        return ExtractParameter(contentType, "boundary");
+    }
+
+    private static string? ExtractQuotedParameter(string headerValue, string parameter)
+    {
+        var value = ExtractParameter(headerValue, parameter);
+        return value;
+    }
+
+    private static string? ExtractParameter(string headerValue, string parameter)
+    {
+        var index = 0;
+        while (true)
+        {
+            var found = headerValue.IndexOf(parameter, index, StringComparison.OrdinalIgnoreCase);
+            if (found < 0) return null;
+            // 确保匹配的是参数名而非子串（前面是 ';' 或空白）
+            if (found > 0)
+            {
+                var prev = headerValue[found - 1];
+                if (prev != ';' && prev != ' ' && prev != '\t') { index = found + parameter.Length; continue; }
+            }
+            var afterName = found + parameter.Length;
+            while (afterName < headerValue.Length && char.IsWhiteSpace(headerValue[afterName])) afterName++;
+            if (afterName >= headerValue.Length || headerValue[afterName] != '=') { index = afterName; continue; }
+            afterName++;
+            while (afterName < headerValue.Length && char.IsWhiteSpace(headerValue[afterName])) afterName++;
+            if (afterName >= headerValue.Length) return null;
+            if (headerValue[afterName] == '"')
+            {
+                var start = afterName + 1;
+                var end = headerValue.IndexOf('"', start);
+                if (end < 0) return headerValue[start..].Trim();
+                return headerValue[start..end].Trim();
+            }
+            var valueEnd = afterName;
+            while (valueEnd < headerValue.Length && headerValue[valueEnd] != ';'
+                   && !char.IsWhiteSpace(headerValue[valueEnd]))
+            {
+                valueEnd++;
+            }
+            return headerValue[afterName..valueEnd].Trim();
+        }
+    }
+
+    private static int IndexOfBytes(byte[] data, ReadOnlySpan<byte> pattern, int start)
+    {
+        if (pattern.Length == 0 || start < 0) return -1;
+        if (start > data.Length) return -1;
+        var span = data.AsSpan(start);
+        var offset = span.IndexOf(pattern);
+        return offset >= 0 ? start + offset : -1;
+    }
+
+    private static string? TryGetJsonString(JsonObject json, string key)
+    {
+        if (!json.TryGetPropertyValue(key, out var node) || node is not JsonValue value) return null;
+        return value.TryGetValue<string>(out var text) ? text : null;
+    }
+
+    private static double ParseAudioDurationHeader(List<HttpHeader> headers)
+    {
+        var value = FindHeader(headers, "X-AudioCPP-Audio-Duration-Ms");
+        if (!string.IsNullOrWhiteSpace(value)
+            && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var durationMs)
+            && durationMs > 0)
+        {
+            return durationMs / 1000.0;
+        }
+        return 0;
     }
 
     private static bool IsStreamingRequest(JsonObject json)
@@ -472,7 +844,8 @@ internal static class LocalHttpMp3Proxy
     }
 
     private static async Task ForwardRawAsync(
-        Socket client, Socket upstream, byte[] initial, ConnectionTraffic traffic, CancellationToken ct)
+        Socket client, Socket upstream, byte[] initial, ConnectionTraffic traffic,
+        ResponseTap? responseTap, Action? sendFailed, CancellationToken ct)
     {
         try
         {
@@ -480,9 +853,11 @@ internal static class LocalHttpMp3Proxy
         }
         catch
         {
+            sendFailed?.Invoke();
             return;
         }
-        await PumpBothWaysAsync(client, upstream, traffic, null, ct).ConfigureAwait(false);
+        await PumpBothWaysAsync(client, upstream, traffic, responseTap, ct).ConfigureAwait(false);
+        responseTap?.Complete();
     }
 
     private static async Task ForwardRawRequestAsync(
@@ -491,8 +866,8 @@ internal static class LocalHttpMp3Proxy
         byte[] headerData,
         int bodyStart,
         byte[] body,
-        TtsCallContext? call,
-        string responseFormat,
+        ResponseTap? responseTap,
+        Action? sendFailed,
         ConnectionTraffic traffic,
         CancellationToken ct)
     {
@@ -503,16 +878,15 @@ internal static class LocalHttpMp3Proxy
         }
         catch
         {
-            call?.RecordFailure();
+            sendFailed?.Invoke();
             return;
         }
-        var responseTap = call is not null ? new SpeechResponseTap(call, responseFormat) : null;
         await PumpBothWaysAsync(client, upstream, traffic, responseTap, ct).ConfigureAwait(false);
         responseTap?.Complete();
     }
 
     private static async Task PumpBothWaysAsync(
-        Socket client, Socket upstream, ConnectionTraffic traffic, SpeechResponseTap? responseTap, CancellationToken ct)
+        Socket client, Socket upstream, ConnectionTraffic traffic, ResponseTap? responseTap, CancellationToken ct)
     {
         var forward = PumpAsync(client, upstream, traffic, sourceIsClient: true, responseTap: null, ct);
         var backward = PumpAsync(upstream, client, traffic, sourceIsClient: false, responseTap: responseTap, ct);
@@ -527,7 +901,7 @@ internal static class LocalHttpMp3Proxy
         Socket destination,
         ConnectionTraffic traffic,
         bool sourceIsClient,
-        SpeechResponseTap? responseTap,
+        ResponseTap? responseTap,
         CancellationToken ct)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
@@ -862,10 +1236,14 @@ internal static class LocalHttpMp3Proxy
 
     /// <summary>
     /// 单次 TTS 调用的统计上下文：保证成功/失败只记录一次，并携带网关端到端耗时。
+    /// 同时写入设备用量统计与模型调用统计。
     /// </summary>
-    private sealed class TtsCallContext(DeviceUsageService usage, string deviceIp, Stopwatch stopwatch)
+    private sealed class TtsCallContext(
+        DeviceUsageService? usage, ModelCallStatsService? modelStats, string? deviceIp, Stopwatch stopwatch)
     {
         private volatile string _format = MediaConverter.WavFormat;
+        private volatile string? _model;
+        private long _inputTokens;
         private int _completed;
 
         public void SetFormat(string? format)
@@ -873,25 +1251,109 @@ internal static class LocalHttpMp3Proxy
             if (!string.IsNullOrWhiteSpace(format)) _format = format.Trim().ToLowerInvariant();
         }
 
+        public void ConfigureModel(string? model, long inputTokens)
+        {
+            _model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+            _inputTokens = Math.Max(0, inputTokens);
+        }
+
         public void RecordSuccess(string? format = null, double audioSeconds = 0)
         {
             if (Interlocked.Exchange(ref _completed, 1) != 0) return;
             var finalFormat = string.IsNullOrWhiteSpace(format) ? _format : format;
-            usage.RecordTtsSuccess(deviceIp, finalFormat, audioSeconds, stopwatch.Elapsed.TotalMilliseconds);
+            var elapsedMs = stopwatch.Elapsed.TotalMilliseconds;
+            if (usage is not null && !string.IsNullOrWhiteSpace(deviceIp))
+            {
+                usage.RecordTtsSuccess(deviceIp, finalFormat, audioSeconds, elapsedMs);
+            }
+            if (modelStats is not null)
+            {
+                modelStats.Add(
+                    _model,
+                    ModelCallStatsService.EndpointSpeech,
+                    _inputTokens,
+                    ModelCallTokenEstimator.EstimateAudioTokens(audioSeconds),
+                    elapsedMs,
+                    success: true);
+            }
         }
 
         public void RecordFailure()
         {
             if (Interlocked.Exchange(ref _completed, 2) != 0) return;
-            usage.RecordTtsFailure(deviceIp);
+            var elapsedMs = stopwatch.Elapsed.TotalMilliseconds;
+            if (usage is not null && !string.IsNullOrWhiteSpace(deviceIp))
+            {
+                usage.RecordTtsFailure(deviceIp);
+            }
+            if (modelStats is not null)
+            {
+                modelStats.Add(
+                    _model,
+                    ModelCallStatsService.EndpointSpeech,
+                    _inputTokens,
+                    0,
+                    elapsedMs,
+                    success: false);
+            }
         }
+    }
+
+    /// <summary>
+    /// 单次 ASR 调用的统计上下文：成功时允许以响应 usage 覆盖估算的输入 token。
+    /// </summary>
+    private sealed class TranscriptionCallContext(ModelCallStatsService modelStats, Stopwatch stopwatch)
+    {
+        private volatile string? _model;
+        private long _inputTokens;
+        private int _completed;
+
+        public void Configure(string? model, long inputTokens)
+        {
+            _model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+            _inputTokens = Math.Max(0, inputTokens);
+        }
+
+        public void RecordSuccess(long outputTokens, long? inputTokensOverride = null)
+        {
+            if (Interlocked.Exchange(ref _completed, 1) != 0) return;
+            var finalInput = inputTokensOverride.HasValue && inputTokensOverride.Value > 0
+                ? inputTokensOverride.Value
+                : _inputTokens;
+            modelStats.Add(
+                _model,
+                ModelCallStatsService.EndpointTranscription,
+                finalInput,
+                Math.Max(0, outputTokens),
+                stopwatch.Elapsed.TotalMilliseconds,
+                success: true);
+        }
+
+        public void RecordFailure()
+        {
+            if (Interlocked.Exchange(ref _completed, 2) != 0) return;
+            modelStats.Add(
+                _model,
+                ModelCallStatsService.EndpointTranscription,
+                _inputTokens,
+                0,
+                stopwatch.Elapsed.TotalMilliseconds,
+                success: false);
+        }
+    }
+
+    /// <summary>透传路径的通用响应观察器基类。</summary>
+    private abstract class ResponseTap
+    {
+        public abstract void OnUpstreamData(ReadOnlySpan<byte> data);
+        public abstract void Complete();
     }
 
     /// <summary>
     /// 透传路径的响应观察器：在不改变原始字节流转发的前提下解析 HTTP 响应状态、长度，
     /// 并在成功响应时透传解析 WAV 数据块时长；不完整的/错误响应记为失败。
     /// </summary>
-    private sealed class SpeechResponseTap(LocalHttpMp3Proxy.TtsCallContext call, string format)
+    private sealed class SpeechResponseTap(LocalHttpMp3Proxy.TtsCallContext call, string format) : ResponseTap
     {
         private readonly string _format = string.IsNullOrWhiteSpace(format) ? MediaConverter.WavFormat : format;
         private readonly MemoryStream _headBuffer = new();
@@ -903,8 +1365,9 @@ internal static class LocalHttpMp3Proxy
         private long _contentLength = -1;
         private long _bodyBytesObserved;
         private int _statusCode;
+        private double _headerDurationSeconds;
 
-        public void OnUpstreamData(ReadOnlySpan<byte> data)
+        public override void OnUpstreamData(ReadOnlySpan<byte> data)
         {
             if (_finished || data.Length == 0) return;
             if (!_headerParsed)
@@ -946,7 +1409,155 @@ internal static class LocalHttpMp3Proxy
             HandleBody(data);
         }
 
-        public void Complete()
+        public override void Complete()
+        {
+            if (_finished) return;
+            if (_headerParsed && _statusCode is >= 200 and < 300)
+            {
+                FinishSuccess();
+            }
+            else
+            {
+                FinishFailure();
+            }
+        }
+
+        private bool TryParseResponseHead(ReadOnlySpan<byte> headerBytes)
+        {
+            var text = Encoding.Latin1.GetString(headerBytes);
+            var lines = text.Split("\r\n", StringSplitOptions.None);
+            if (lines.Length == 0) return false;
+            var statusParts = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+            if (statusParts.Length < 2 || !int.TryParse(statusParts[1], out _statusCode)) return false;
+            if (_statusCode is < 200 or >= 300) return true;
+
+            for (var i = 1; i < lines.Length; i++)
+            {
+                var line = lines[i];
+                if (line.Length == 0) break;
+                var colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                var name = line[..colon].Trim();
+                var value = line[(colon + 1)..].Trim();
+                if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (long.TryParse(value, out var contentLength) && contentLength >= 0)
+                    {
+                        _contentLength = contentLength;
+                    }
+                }
+                else if (name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)
+                         && value.Contains("chunked", StringComparison.OrdinalIgnoreCase))
+                {
+                    _chunked = true;
+                }
+                else if (name.Equals("X-AudioCPP-Audio-Duration-Ms", StringComparison.OrdinalIgnoreCase)
+                         && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var durationMs)
+                         && durationMs > 0)
+                {
+                    _headerDurationSeconds = durationMs / 1000.0;
+                }
+            }
+            return true;
+        }
+
+        private void HandleBody(ReadOnlySpan<byte> data)
+        {
+            if (_finished || data.Length == 0) return;
+            if (_chunked)
+            {
+                _chunkedDecoder.Feed(data, FeedDecodedBody);
+                if (_chunkedDecoder.IsComplete) FinishSuccess();
+            }
+            else
+            {
+                FeedDecodedBody(data);
+                if (_contentLength > 0 && _bodyBytesObserved >= _contentLength) FinishSuccess();
+            }
+        }
+
+        private void FeedDecodedBody(ReadOnlySpan<byte> data)
+        {
+            if (data.Length == 0) return;
+            _bodyBytesObserved += data.Length;
+            if (_format == MediaConverter.WavFormat) _wavTap.Feed(data);
+        }
+
+        private void FinishSuccess()
+        {
+            if (_finished) return;
+            _finished = true;
+            var durationSeconds = _format == MediaConverter.WavFormat ? _wavTap.GetDurationSeconds() : 0;
+            if (durationSeconds <= 0) durationSeconds = _headerDurationSeconds;
+            call.RecordSuccess(_format, durationSeconds);
+        }
+
+        private void FinishFailure()
+        {
+            if (_finished) return;
+            _finished = true;
+            call.RecordFailure();
+        }
+    }
+
+    /// <summary>
+    /// ASR 透传路径的响应观察器：收集 JSON 响应体，成功时解析 text 与可选 usage 计算输出 token。
+    /// </summary>
+    private sealed class TranscriptionResponseTap(LocalHttpMp3Proxy.TranscriptionCallContext call) : ResponseTap
+    {
+        private readonly MemoryStream _headBuffer = new();
+        private readonly ChunkedBodyDecoder _chunkedDecoder = new();
+        private readonly MemoryStream _body = new();
+        private bool _headerParsed;
+        private bool _finished;
+        private bool _chunked;
+        private long _contentLength = -1;
+        private long _bodyBytesObserved;
+        private int _statusCode;
+
+        public override void OnUpstreamData(ReadOnlySpan<byte> data)
+        {
+            if (_finished || data.Length == 0) return;
+            if (!_headerParsed)
+            {
+                _headBuffer.Write(data);
+                var buffer = _headBuffer.GetBuffer();
+                var length = (int)_headBuffer.Length;
+                var headerEnd = IndexOfHeaderEnd(buffer, length);
+                if (headerEnd < 0)
+                {
+                    if (length > MaxHeaderBytes) FinishFailure();
+                    return;
+                }
+                _headerParsed = true;
+                if (!TryParseResponseHead(buffer.AsSpan(0, headerEnd)))
+                {
+                    FinishFailure();
+                    return;
+                }
+                if (_statusCode is < 200 or >= 300)
+                {
+                    FinishFailure();
+                    return;
+                }
+                if (!_chunked && _contentLength == 0)
+                {
+                    FinishSuccess();
+                    return;
+                }
+                var bodyStart = headerEnd + 4;
+                var bodyLength = length - bodyStart;
+                if (bodyLength > 0)
+                {
+                    HandleBody(buffer.AsSpan(bodyStart, bodyLength));
+                }
+                _headBuffer.SetLength(0);
+                return;
+            }
+            HandleBody(data);
+        }
+
+        public override void Complete()
         {
             if (_finished) return;
             if (_headerParsed && _statusCode is >= 200 and < 300)
@@ -1011,15 +1622,44 @@ internal static class LocalHttpMp3Proxy
         {
             if (data.Length == 0) return;
             _bodyBytesObserved += data.Length;
-            if (_format == MediaConverter.WavFormat) _wavTap.Feed(data);
+            if (_body.Length + data.Length <= MaxTranscriptionResponseBytes)
+            {
+                _body.Write(data);
+            }
         }
 
         private void FinishSuccess()
         {
             if (_finished) return;
             _finished = true;
-            var durationSeconds = _format == MediaConverter.WavFormat ? _wavTap.GetDurationSeconds() : 0;
-            call.RecordSuccess(_format, durationSeconds);
+            long outputTokens = 0;
+            long? usageInput = null;
+            try
+            {
+                var raw = _body.ToArray();
+                if (raw.Length > 0)
+                {
+                    using var document = JsonDocument.Parse(raw);
+                    var root = document.RootElement;
+                    if (ModelCallTokenEstimator.TryParseUsage(root, out var usageIn, out var usageOut))
+                    {
+                        if (usageIn > 0) usageInput = usageIn;
+                        outputTokens = usageOut;
+                    }
+                    if (outputTokens <= 0
+                        && root.ValueKind == JsonValueKind.Object
+                        && root.TryGetProperty("text", out var textElement)
+                        && textElement.ValueKind == JsonValueKind.String)
+                    {
+                        outputTokens = ModelCallTokenEstimator.EstimateTextTokens(textElement.GetString());
+                    }
+                }
+            }
+            catch
+            {
+                // 响应不是预期 JSON 时仍记为成功调用，token 采用估算/零值
+            }
+            call.RecordSuccess(outputTokens, usageInput);
         }
 
         private void FinishFailure()
