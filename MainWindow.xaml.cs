@@ -217,6 +217,15 @@ public partial class MainWindow : Window
     {
         get
         {
+            // 优先使用程序集信息版本：实验分支 CI 构建会注入“日期.提交短哈希”形式的版本号
+            var informational = Assembly.GetExecutingAssembly()
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(informational))
+            {
+                var text = informational.Split('+')[0].Trim();
+                if (text.StartsWith("v", StringComparison.OrdinalIgnoreCase)) text = text[1..];
+                if (text.Length > 0) return $"v{text}";
+            }
             var v = Assembly.GetExecutingAssembly().GetName().Version;
             return v is null ? "v0.1.0" : $"v{v.Major}.{v.Minor}.{v.Build}";
         }

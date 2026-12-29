@@ -2,9 +2,18 @@
 
 $state = Read-PipelineState
 $buildId = $state.buildId
+$buildVersion = [string]$state.buildVersion
+$numericVersion = [string]$state.buildVersionNumeric
 $solution = if ($env:SOLUTION_FILE) { $env:SOLUTION_FILE } else { 'AudioCpp-Desktop.csproj' }
 $runDir = Get-PipelineRunDir $buildId
 $stagingDir = Join-Path $runDir 'payload'
+$versionProps = @(
+    "-p:Version=$numericVersion",
+    "-p:AssemblyVersion=$numericVersion",
+    "-p:FileVersion=$numericVersion",
+    "-p:InformationalVersion=$buildVersion",
+    '-p:IncludeSourceRevisionInInformationalVersion=false'
+)
 $progress = 5
 
 function Invoke-Dotnet {
@@ -27,12 +36,12 @@ try {
         Invoke-Dotnet @('restore', $solution, '-r', 'win-x64', '--nologo')
 
         $progress = 40
-        Update-PipelineStage -Stage build -Status running -Progress $progress -Detail 'dotnet build -c Release'
-        Invoke-Dotnet @('build', $solution, '-c', 'Release', '--no-restore', '--nologo')
+        Update-PipelineStage -Stage build -Status running -Progress $progress -Detail "dotnet build -c Release (版本 $buildVersion)"
+        Invoke-Dotnet (@('build', $solution, '-c', 'Release', '--no-restore', '--nologo') + $versionProps)
 
         $progress = 70
-        Update-PipelineStage -Stage build -Status running -Progress $progress -Detail 'dotnet publish 单文件自包含 win-x64'
-        Invoke-Dotnet @(
+        Update-PipelineStage -Stage build -Status running -Progress $progress -Detail "dotnet publish 单文件自包含 win-x64 (版本 $buildVersion)"
+        Invoke-Dotnet (@(
             'publish', $solution,
             '-c', 'Release',
             '-r', 'win-x64',
@@ -44,7 +53,7 @@ try {
             '-p:EnableCompressionInSingleFile=true',
             '-p:DebugType=none',
             '-o', $stagingDir
-        )
+        ) + $versionProps)
     } finally {
         Pop-Location
     }

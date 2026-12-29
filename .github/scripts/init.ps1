@@ -26,8 +26,21 @@ $buildId = "$buildTimeStamp-$jobHash"
 $artifactName = "AudioCpp-Desktop-$buildId.zip"
 $releaseTag = "exp-$buildId"
 
+# 实验版本号：日期(yyyy.MMdd，UTC+8) + 构建提交短哈希(7 位)，例如 2026.1230.d057802
+$versionTimeZone = $null
+foreach ($tzId in @('China Standard Time', 'Asia/Shanghai')) {
+    try { $versionTimeZone = [System.TimeZoneInfo]::FindSystemTimeZoneById($tzId); break } catch { }
+}
+$versionNow = if ($versionTimeZone) { [System.TimeZoneInfo]::ConvertTimeFromUtc($now, $versionTimeZone) } else { $now }
+$shortCommit = $sha.Substring(0, [Math]::Min(7, $sha.Length)).ToLowerInvariant()
+$datePart = $versionNow.ToString('yyyy.MMdd')
+$buildVersion = "$datePart.$shortCommit"
+$buildVersionNumeric = "$datePart.0"
+
 $state = [ordered]@{
     buildId            = $buildId
+    buildVersion       = $buildVersion
+    buildVersionNumeric = $buildVersionNumeric
     buildTimeUtc       = $now.ToString('yyyy-MM-ddTHH:mm:ssZ')
     buildTimeDisplay   = $now.ToString('yyyy-MM-dd HH:mm:ss') + ' UTC'
     buildTimeStamp     = $buildTimeStamp
@@ -63,6 +76,8 @@ Save-PipelineState $state
 
 foreach ($line in @(
         "BUILD_ID=$buildId",
+        "BUILD_VERSION=$buildVersion",
+        "BUILD_VERSION_NUMERIC=$buildVersionNumeric",
         "BUILD_TIME=$buildTimeStamp",
         "JOB_HASH=$jobHash",
         "ARTIFACT_NAME=$artifactName",
@@ -75,6 +90,7 @@ if ($env:GITHUB_OUTPUT) {
 }
 
 Write-Host "BUILD_ID=$buildId"
+Write-Host "BUILD_VERSION=$buildVersion"
 Write-Host "JOB_HASH=$jobHash"
 Write-Host "ARTIFACT_NAME=$artifactName"
 Write-Host "RELEASE_TAG=$releaseTag"
@@ -87,6 +103,7 @@ if ($env:GITHUB_STEP_SUMMARY) {
 | 项目 | 值 |
 | --- | --- |
 | 构建 ID | ``$buildId`` |
+| 版本号 | ``$buildVersion`` |
 | 构建时间 (UTC) | ``$($now.ToString('yyyy-MM-dd HH:mm:ss'))`` |
 | 任务哈希 | ``$jobHash`` |
 | 提交 | ``$sha`` |

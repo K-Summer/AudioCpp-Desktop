@@ -66,7 +66,7 @@ $summaryText
     $release = Invoke-GitHubJson -Method Post -Uri "$apiBase/repos/$repository/releases" -Headers $headers -Body @{
         tag_name         = $releaseTag
         target_commitish = $state.commit
-        name             = "Experimental $buildId"
+        name             = "Experimental v$($state.buildVersion) ($buildId)"
         body             = $releaseBody
         draft            = $false
         prerelease       = $true
@@ -113,6 +113,7 @@ $summaryText
     $deploymentRecord = [ordered]@{
         schemaVersion      = 1
         buildId            = $buildId
+        buildVersion       = $state.buildVersion
         buildTimeUtc       = $state.buildTimeUtc
         jobHash            = $state.jobHash
         commit             = $state.commit

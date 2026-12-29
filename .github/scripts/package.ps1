@@ -44,6 +44,7 @@ try {
     $record = [ordered]@{
         schemaVersion      = 1
         buildId            = $state.buildId
+        buildVersion       = $state.buildVersion
         buildTimeUtc       = $state.buildTimeUtc
         jobHash            = $state.jobHash
         commit             = $state.commit

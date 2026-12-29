@@ -105,6 +105,9 @@ function Get-PipelineSummaryMarkdown {
     [void]$sb.AppendLine('| 项目 | 值 |')
     [void]$sb.AppendLine('| --- | --- |')
     [void]$sb.AppendLine("| 构建 ID | ``$($State.buildId)`` |")
+    if ($State.PSObject.Properties['buildVersion'] -and $State.buildVersion) {
+        [void]$sb.AppendLine("| 版本号 | ``$($State.buildVersion)`` |")
+    }
     $timeText = if ($State.PSObject.Properties['buildTimeDisplay'] -and $State.buildTimeDisplay) { [string]$State.buildTimeDisplay } else { [string]$State.buildTimeUtc }
     [void]$sb.AppendLine("| 构建时间 (UTC) | ``$timeText`` |")
     [void]$sb.AppendLine("| 任务哈希 | ``$($State.jobHash)`` |")

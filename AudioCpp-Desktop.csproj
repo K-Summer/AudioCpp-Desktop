@@ -37,4 +37,41 @@
     </Content>
   </ItemGroup>
 
+  <!-- 本地构建（experimental 分支）版本号：日期(yyyy.MMdd) + 当前提交短哈希(7位)，与实验分支 CI 版本号规则一致 -->
+  <Target Name="ComputeExperimentalBuildVersion"
+          BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo;CoreCompile"
+          Condition="'$(InformationalVersion)' == ''">
+    <Exec Command="git rev-parse --abbrev-ref HEAD"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          StandardOutputImportance="low"
+          WorkingDirectory="$(MSBuildProjectDirectory)">
+      <Output TaskParameter="ConsoleOutput" ItemName="_GitBranchOutput" />
+    </Exec>
+    <PropertyGroup>
+      <_GitBranchName>@(_GitBranchOutput)</_GitBranchName>
+      <_GitBranchNameTrimmed>$([System.String]::Copy('$(_GitBranchName)').Trim())</_GitBranchNameTrimmed>
+    </PropertyGroup>
+    <Exec Condition="'$(_GitBranchNameTrimmed)' == 'experimental'"
+          Command="git rev-parse --short=7 HEAD"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          StandardOutputImportance="low"
+          WorkingDirectory="$(MSBuildProjectDirectory)">
+      <Output TaskParameter="ConsoleOutput" ItemName="_GitCommitOutput" />
+    </Exec>
+    <PropertyGroup Condition="'$(_GitBranchNameTrimmed)' == 'experimental' and '@(_GitCommitOutput)' != ''">
+      <_ExperimentalShortCommit>@(_GitCommitOutput)</_ExperimentalShortCommit>
+      <_ExperimentalShortCommit>$([System.String]::Copy('$(_ExperimentalShortCommit)').Trim().ToLowerInvariant())</_ExperimentalShortCommit>
+      <_ExperimentalDatePart>$([System.DateTime]::Now.ToString('yyyy.MMdd'))</_ExperimentalDatePart>
+      <ExperimentalBuildVersion>$(_ExperimentalDatePart).$(_ExperimentalShortCommit)</ExperimentalBuildVersion>
+      <_ExperimentalNumericVersion>$(_ExperimentalDatePart).0</_ExperimentalNumericVersion>
+      <Version>$(_ExperimentalNumericVersion)</Version>
+      <AssemblyVersion>$(_ExperimentalNumericVersion)</AssemblyVersion>
+      <FileVersion>$(_ExperimentalNumericVersion)</FileVersion>
+      <InformationalVersion>$(ExperimentalBuildVersion)</InformationalVersion>
+      <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    </PropertyGroup>
+  </Target>
+
 </Project>
