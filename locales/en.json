@@ -230,5 +230,6 @@
   "msg.asr_failed_title": "ASR Failed",
   "msg.asr_failed_body": "Transcription failed: {0}\n(If you just downloaded the ASR model, restart the server first.)",
   "msg.restarting_for_cross_lingual": "[INFO] Cross-Lingual Clone Mode changed — automatically reloading server config...",
+  "msg.restarting_for_model_changes": "[INFO] Installed model list changed — automatically reloading server config so new models take effect...",
   "msg.play_failed": "Playback Error"
 }

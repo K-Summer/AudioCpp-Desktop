@@ -54,6 +54,8 @@ public partial class MainWindow : Window
     private Task<bool>? _serverStartTask;
     private string? _detectedBackendVersion;
     private string _loggedModelSignature = string.Empty;
+    // 记录当前运行中服务配置对应的已安装模型签名，模型增删后据此自动重载服务配置
+    private string _serverModelSignature = string.Empty;
     // 三个标签栏各自持有独立视图，保证排序和筛选互不影响
     private readonly ListCollectionView? _recommendedCatalogView;
     private readonly ListCollectionView? _ttsCatalogView;
@@ -1208,7 +1210,7 @@ public partial class MainWindow : Window
         foreach (var m in installed) _installedModels.Add(m);
 
         // 已安装模型签名变化时输出一次日志，便于排查模型识别/加载问题
-        var modelSignature = string.Join("|", installed.Select(m => $"{m.Id}:{m.Family}:{m.Task}:{m.Mode}:{m.FileName}"));
+        var modelSignature = BuildModelSignature();
         if (!string.Equals(modelSignature, _loggedModelSignature, StringComparison.Ordinal))
         {
             _loggedModelSignature = modelSignature;
@@ -1216,6 +1218,12 @@ public partial class MainWindow : Window
             {
                 AppendLog($"[MODEL] {m.Id}  family={m.Family}, task={m.Task}, mode={m.Mode}  ({m.FileName})");
             }
+        }
+        // 服务运行期间模型增删/目录切换后自动重载配置，避免新模型返回 unknown model id
+        if (_server.IsRunning && !_isRestartingServer
+            && !string.Equals(modelSignature, _serverModelSignature, StringComparison.Ordinal))
+        {
+            _ = RestartServerForModelChangesAsync();
         }
 
         // 多文件包按安装清单中的主 GGUF 是否存在判断已安装；单文件按文件名匹配
@@ -1702,35 +1710,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _isRestartingServer = true;
-        ChkCrossLingual.IsEnabled = false;
-        BtnStart.IsEnabled = false;
-        BtnStop.IsEnabled = false;
-        BtnTestSpeak.IsEnabled = false;
-        try
-        {
-            AppendLog(L10n.Get("msg.restarting_for_cross_lingual"));
-            StatusText.Text = L10n.Get("status.starting");
-            StatusText.Foreground = (System.Windows.Media.Brush)FindResource("AccentAmber");
-            StatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 243, 199));
-
-            _server.Stop(silent: true);
-            await Task.Delay(250);
-
-            var ok = await _server.StartAsync(_settings.PortableRootDir, ActiveModelsDir, ActiveVoiceDir, _settings);
-            UpdateRunningUi(_server.IsRunning);
-            if (!ok && !_server.IsRunning)
-            {
-                System.Windows.MessageBox.Show(L10n.Get("msg.start_failed_body"), L10n.Get("msg.start_failed_title"), MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-        finally
-        {
-            _isRestartingServer = false;
-            ChkCrossLingual.IsEnabled = true;
-            BtnTestSpeak.IsEnabled = true;
-            UpdateRunningUi(_server.IsRunning);
-        }
+        await RestartServerAsync("msg.restarting_for_cross_lingual");
     }
 
     private void BrowseRoot_Click(object sender, RoutedEventArgs e)
@@ -1850,7 +1830,58 @@ public partial class MainWindow : Window
             }
             return false;
         }
+        _serverModelSignature = BuildModelSignature();
         return true;
+    }
+
+    private string BuildModelSignature()
+    {
+        return string.Join("|", _installedModels.Select(m => $"{m.Id}:{m.Family}:{m.Task}:{m.Mode}:{m.FileName}"));
+    }
+
+    private async Task RestartServerForModelChangesAsync()
+    {
+        if (!_server.IsRunning || _isRestartingServer) return;
+        await RestartServerAsync("msg.restarting_for_model_changes");
+    }
+
+    private async Task RestartServerAsync(string logKey)
+    {
+        if (_isRestartingServer) return;
+        _isRestartingServer = true;
+        ChkCrossLingual.IsEnabled = false;
+        BtnStart.IsEnabled = false;
+        BtnStop.IsEnabled = false;
+        BtnTestSpeak.IsEnabled = false;
+        try
+        {
+            AppendLog(L10n.Get(logKey));
+            StatusText.Text = L10n.Get("status.starting");
+            StatusText.Foreground = (System.Windows.Media.Brush)FindResource("AccentAmber");
+            StatusBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 243, 199));
+
+            _server.Stop(silent: true);
+            await Task.Delay(250);
+
+            var ok = await _server.StartAsync(_settings.PortableRootDir, ActiveModelsDir, ActiveVoiceDir, _settings);
+            _serverModelSignature = BuildModelSignature();
+            UpdateRunningUi(_server.IsRunning);
+            if (!ok && !_server.IsRunning)
+            {
+                System.Windows.MessageBox.Show(L10n.Get("msg.start_failed_body"), L10n.Get("msg.start_failed_title"), MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[ERROR] 服务重载异常: {ex.Message}");
+        }
+        finally
+        {
+            _isRestartingServer = false;
+            ChkCrossLingual.IsEnabled = true;
+            BtnTestSpeak.IsEnabled = true;
+            UpdateRunningUi(_server.IsRunning);
+        }
     }
 
     private void StopServer_Click(object sender, RoutedEventArgs e) => _server.Stop();

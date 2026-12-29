@@ -230,5 +230,6 @@
   "msg.asr_failed_title": "识别失败",
   "msg.asr_failed_body": "语音识别失败：{0}\n（如刚下载 ASR 模型，请先停止并重新启动服务）",
   "msg.restarting_for_cross_lingual": "[INFO] 已切换「跨语种克隆模式」，正在自动重载服务配置使其立即生效...",
+  "msg.restarting_for_model_changes": "[INFO] 检测到模型列表已变化，正在自动重载服务配置使新模型立即生效...",
   "msg.play_failed": "播放失败"
 }
