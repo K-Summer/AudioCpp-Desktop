@@ -1,0 +1,187 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+
+$script:RepoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$script:DistRoot = Join-Path $script:RepoRoot 'publish-dist'
+$script:PipelineDir = Join-Path $script:DistRoot '_pipeline'
+$script:StateFile = Join-Path $script:PipelineDir 'state.json'
+
+function Initialize-PipelineDirs {
+    New-Item -ItemType Directory -Force -Path $script:PipelineDir | Out-Null
+}
+
+function Read-PipelineState {
+    if (-not (Test-Path -LiteralPath $script:StateFile)) {
+        throw "Pipeline state file not found: $($script:StateFile)"
+    }
+    return Get-Content -LiteralPath $script:StateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+
+function Save-PipelineState {
+    param([Parameter(Mandatory)] $State)
+    Initialize-PipelineDirs
+    $State | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $script:StateFile -Encoding UTF8
+}
+
+function Get-PipelineSummaryPath {
+    $state = Read-PipelineState
+    return (Join-Path (Get-PipelineRunDir $state.buildId) "build-summary-$($state.buildId).md")
+}
+
+function Get-PipelineRunDir {
+    param([string]$BuildId)
+    return (Join-Path $script:DistRoot "runs\$BuildId")
+}
+
+function Get-StageStatusText {
+    param([string]$Status)
+    switch ($Status) {
+        'success' { return '✅ 成功' }
+        'failure' { return '❌ 失败' }
+        'running' { return '⏳ 运行中' }
+        'skipped' { return '⏭️ 已跳过' }
+        default { return '⏸️ 等待中' }
+    }
+}
+
+function Get-StageStatusIcon {
+    param([string]$Status)
+    switch ($Status) {
+        'success' { return '✅' }
+        'failure' { return '❌' }
+        'running' { return '⏳' }
+        'skipped' { return '⏭️' }
+        default { return '⏸️' }
+    }
+}
+
+function Update-PipelineStage {
+    param(
+        [Parameter(Mandatory)][string]$Stage,
+        [Parameter(Mandatory)][ValidateSet('pending', 'running', 'success', 'failure', 'skipped')][string]$Status,
+        [Parameter(Mandatory)][int]$Progress,
+        [string]$Detail = ''
+    )
+    $state = Read-PipelineState
+    $stageObj = @($state.stages | Where-Object { $_.id -eq $Stage } | Select-Object -First 1)
+    if ($stageObj.Count -eq 0) { throw "Unknown pipeline stage: $Stage" }
+    $stageObj = $stageObj[0]
+
+    $now = (Get-Date).ToUniversalTime()
+    if ($Status -eq 'running' -and -not $stageObj.startedAt) {
+        $stageObj.startedAt = $now.ToString('o')
+    }
+    if ($Status -in @('success', 'failure', 'skipped')) {
+        $stageObj.finishedAt = $now.ToString('o')
+        if ($stageObj.startedAt) {
+            $started = [DateTime]::Parse([string]$stageObj.startedAt, $null, [System.Globalization.DateTimeStyles]::RoundtripKind)
+            $stageObj.durationSeconds = [Math]::Round(($now - $started).TotalSeconds, 1)
+        }
+    }
+    $stageObj.status = $Status
+    $stageObj.progress = [Math]::Max(0, [Math]::Min(100, $Progress))
+    $stageObj.detail = $Detail
+
+    $allDone = @($state.stages | Where-Object { $_.status -notin @('success', 'skipped') }).Count -eq 0
+    $hasFailure = @($state.stages | Where-Object { $_.status -eq 'failure' }).Count -gt 0
+    $state.overallStatus = if ($hasFailure) { 'failure' } elseif ($allDone) { 'success' } else { 'running' }
+    Save-PipelineState $state
+
+    $icon = Get-StageStatusIcon $Status
+    Write-Host "[stage:$Stage] $icon $Progress% $Detail"
+    if ($env:GITHUB_STEP_SUMMARY) {
+        $suffix = if ($Detail) { " — $Detail" } else { '' }
+        $line = "- $icon **$($stageObj.name)** — $Progress% — $(Get-StageStatusText $Status)$suffix"
+        Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $line -Encoding UTF8
+    }
+}
+
+function Get-PipelineSummaryMarkdown {
+    param([Parameter(Mandatory)] $State)
+    $sb = [System.Text.StringBuilder]::new()
+    [void]$sb.AppendLine("# Experimental CI/CD 状态报告")
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine('| 项目 | 值 |')
+    [void]$sb.AppendLine('| --- | --- |')
+    [void]$sb.AppendLine("| 构建 ID | ``$($State.buildId)`` |")
+    $timeText = if ($State.PSObject.Properties['buildTimeDisplay'] -and $State.buildTimeDisplay) { [string]$State.buildTimeDisplay } else { [string]$State.buildTimeUtc }
+    [void]$sb.AppendLine("| 构建时间 (UTC) | ``$timeText`` |")
+    [void]$sb.AppendLine("| 任务哈希 | ``$($State.jobHash)`` |")
+    [void]$sb.AppendLine("| 提交 | ``$($State.commit)`` |")
+    [void]$sb.AppendLine("| 分支 | ``$($State.branch)`` |")
+    [void]$sb.AppendLine("| 触发者 | ``$($State.actor)`` |")
+    [void]$sb.AppendLine("| 部署环境 | ``$($State.releaseEnvironment)`` |")
+    [void]$sb.AppendLine("| 总状态 | $(Get-StageStatusText ([string]$State.overallStatus)) |")
+    [void]$sb.AppendLine("| 运行记录 | [Actions Run]($($State.runUrl)) |")
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine('## 阶段状态')
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine('| 阶段 | 当前进度 | 状态 | 耗时 | 说明 |')
+    [void]$sb.AppendLine('| --- | --- | --- | --- | --- |')
+    foreach ($stage in @($State.stages)) {
+        $duration = if ($null -ne $stage.durationSeconds) { "$($stage.durationSeconds) s" } else { '-' }
+        $detail = ([string]$stage.detail) -replace '\|', '\|'
+        [void]$sb.AppendLine("| $($stage.name) | $($stage.progress)% | $(Get-StageStatusText ([string]$stage.status)) | $duration | $detail |")
+    }
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine('## 构建产物与记录')
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine('| 文件 | 大小 | SHA-256 |')
+    [void]$sb.AppendLine('| --- | --- | --- |')
+    $artifacts = @($State.artifacts)
+    if ($artifacts.Count -eq 0) {
+        [void]$sb.AppendLine('| - | - | - |')
+    } else {
+        foreach ($artifact in $artifacts) {
+            $sizeText = if ($null -ne $artifact.sizeBytes) { "{0:N0} B" -f [long]$artifact.sizeBytes } else { '-' }
+            $hashText = if ($artifact.sha256) { "``$($artifact.sha256)``" } else { '-' }
+            [void]$sb.AppendLine("| $($artifact.name) | $sizeText | $hashText |")
+        }
+    }
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine('## 部署信息')
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine("- 环境：``$($State.releaseEnvironment)``")
+    $depIdText = if ($State.deployment.id) { "``$($State.deployment.id)``" } else { '-' }
+    [void]$sb.AppendLine("- 部署 ID：$depIdText")
+    [void]$sb.AppendLine("- 部署状态：$(Get-StageStatusText ([string]$State.deployment.status))")
+    [void]$sb.AppendLine("- Release Tag：``$($State.releaseTag)``")
+    if ($State.deployment.environmentUrl) {
+        [void]$sb.AppendLine("- Release 地址：[$($State.releaseTag)]($($State.deployment.environmentUrl))")
+    }
+    return $sb.ToString()
+}
+
+function New-GitHubHeaders {
+    param([Parameter(Mandatory)][string]$Token)
+    return @{
+        Authorization          = "Bearer $Token"
+        Accept                 = 'application/vnd.github+json'
+        'X-GitHub-Api-Version' = '2022-11-28'
+        'User-Agent'           = 'AudioCpp-Experimental-CI'
+    }
+}
+
+function Invoke-GitHubJson {
+    param(
+        [Parameter(Mandatory)][string]$Method,
+        [Parameter(Mandatory)][string]$Uri,
+        [Parameter(Mandatory)][hashtable]$Headers,
+        $Body = $null
+    )
+    $params = @{ Method = $Method; Uri = $Uri; Headers = $Headers }
+    if ($null -ne $Body) {
+        $json = if ($Body -is [string]) { $Body } else { $Body | ConvertTo-Json -Depth 12 -Compress }
+        $params.Body = [System.Text.Encoding]::UTF8.GetBytes($json)
+        $params.ContentType = 'application/json; charset=utf-8'
+    }
+    return Invoke-RestMethod @params
+}
+
+function Add-StepSummary {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Markdown)
+    if ($env:GITHUB_STEP_SUMMARY) {
+        Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $Markdown -Encoding UTF8
+    }
+}

@@ -1,18 +1,30 @@
-name: Build Experimental Branch
+name: Experimental CI/CD
 
 on:
   push:
     branches: [ experimental ]
   workflow_dispatch:
 
+run-name: Experimental CI/CD #${{ github.run_number }}.${{ github.run_attempt }}
+
 permissions:
-  contents: read
+  contents: write
+  deployments: write
+
+concurrency:
+  group: experimental-cicd
+  cancel-in-progress: false
+
+env:
+  SOLUTION_FILE: AudioCpp-Desktop.csproj
+  RELEASE_ENVIRONMENT: release-instance
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
 
 jobs:
-  build:
+  build-and-deploy:
+    if: github.ref == 'refs/heads/experimental'
     runs-on: windows-latest
-    env:
-      Solution_Name: AudioCpp-Desktop.csproj
     steps:
       - name: Checkout
         shell: pwsh
@@ -24,11 +36,25 @@ jobs:
           git fetch --depth 1 origin ${{ github.sha }}
           git checkout --detach FETCH_HEAD
 
-      - name: Verify .NET SDK
-        run: dotnet --info
+      - name: Init pipeline metadata
+        shell: pwsh
+        run: ./.github/scripts/init.ps1
 
-      - name: Restore dependencies
-        run: dotnet restore AudioCpp-Desktop.csproj
+      - name: Build (restore, compile, publish)
+        shell: pwsh
+        run: ./.github/scripts/build.ps1
 
-      - name: Build (Release)
-        run: dotnet build AudioCpp-Desktop.csproj -c Release --no-restore
+      - name: Package artifact and records
+        shell: pwsh
+        run: ./.github/scripts/package.ps1
+
+      - name: Deploy to release-instance
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/deploy.ps1
+
+      - name: Finalize visual summary
+        if: always()
+        shell: pwsh
+        run: ./.github/scripts/finalize.ps1

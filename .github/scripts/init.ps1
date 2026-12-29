@@ -1,0 +1,102 @@
+. (Join-Path $PSScriptRoot 'common.ps1')
+
+Initialize-PipelineDirs
+
+$now = [DateTime]::UtcNow
+$buildTimeStamp = $now.ToString('yyyyMMdd-HHmmss')
+$sha = if ($env:GITHUB_SHA) { $env:GITHUB_SHA } else { throw 'GITHUB_SHA is not set.' }
+$runId = if ($env:GITHUB_RUN_ID) { $env:GITHUB_RUN_ID } else { 'local' }
+$runAttempt = if ($env:GITHUB_RUN_ATTEMPT) { $env:GITHUB_RUN_ATTEMPT } else { '1' }
+$releaseEnv = if ($env:RELEASE_ENVIRONMENT) { $env:RELEASE_ENVIRONMENT } else { 'release-instance' }
+$serverUrl = if ($env:GITHUB_SERVER_URL) { $env:GITHUB_SERVER_URL } else { 'https://github.com' }
+$repository = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { 'local/repo' }
+$runUrl = "$serverUrl/$repository/actions/runs/$runId"
+$actor = if ($env:GITHUB_ACTOR) { $env:GITHUB_ACTOR } else { 'local' }
+$branch = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { 'experimental' }
+
+$seed = "$runId-$runAttempt-$sha"
+$hashAlgorithm = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $hashBytes = $hashAlgorithm.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($seed))
+} finally {
+    $hashAlgorithm.Dispose()
+}
+$jobHash = ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant().Substring(0, 12)
+$buildId = "$buildTimeStamp-$jobHash"
+$artifactName = "AudioCpp-Desktop-$buildId.zip"
+$releaseTag = "exp-$buildId"
+
+$state = [ordered]@{
+    buildId            = $buildId
+    buildTimeUtc       = $now.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    buildTimeDisplay   = $now.ToString('yyyy-MM-dd HH:mm:ss') + ' UTC'
+    buildTimeStamp     = $buildTimeStamp
+    jobHash            = $jobHash
+    commit             = $sha
+    branch             = $branch
+    runId              = $runId
+    runAttempt         = $runAttempt
+    runUrl             = $runUrl
+    actor              = $actor
+    artifactName       = $artifactName
+    releaseTag         = $releaseTag
+    releaseEnvironment = $releaseEnv
+    startedAt          = $now.ToString('o')
+    finishedAt         = $null
+    overallStatus      = 'running'
+    stages             = @(
+        [ordered]@{ id = 'build'; name = '构建 (Restore/Build/Publish)'; status = 'pending'; progress = 0; detail = '等待执行'; startedAt = $null; finishedAt = $null; durationSeconds = $null }
+        [ordered]@{ id = 'package'; name = '打包与记录'; status = 'pending'; progress = 0; detail = '等待执行'; startedAt = $null; finishedAt = $null; durationSeconds = $null }
+        [ordered]@{ id = 'deploy'; name = "部署到 $releaseEnv"; status = 'pending'; progress = 0; detail = '等待执行'; startedAt = $null; finishedAt = $null; durationSeconds = $null }
+    )
+    artifacts          = @()
+    deployment         = [ordered]@{
+        id             = $null
+        status         = 'pending'
+        environment    = $releaseEnv
+        releaseUrl     = $null
+        environmentUrl = $null
+        logUrl         = $runUrl
+    }
+}
+Save-PipelineState $state
+
+foreach ($line in @(
+        "BUILD_ID=$buildId",
+        "BUILD_TIME=$buildTimeStamp",
+        "JOB_HASH=$jobHash",
+        "ARTIFACT_NAME=$artifactName",
+        "RELEASE_TAG=$releaseTag",
+        "RELEASE_ENVIRONMENT=$releaseEnv")) {
+    if ($env:GITHUB_ENV) { Add-Content -LiteralPath $env:GITHUB_ENV -Value $line -Encoding UTF8 }
+}
+if ($env:GITHUB_OUTPUT) {
+    Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "build_id=$buildId" -Encoding UTF8
+}
+
+Write-Host "BUILD_ID=$buildId"
+Write-Host "JOB_HASH=$jobHash"
+Write-Host "ARTIFACT_NAME=$artifactName"
+Write-Host "RELEASE_TAG=$releaseTag"
+Write-Host "RELEASE_ENVIRONMENT=$releaseEnv"
+
+if ($env:GITHUB_STEP_SUMMARY) {
+    $header = @"
+# Experimental CI/CD 可视化反馈
+
+| 项目 | 值 |
+| --- | --- |
+| 构建 ID | ``$buildId`` |
+| 构建时间 (UTC) | ``$($now.ToString('yyyy-MM-dd HH:mm:ss'))`` |
+| 任务哈希 | ``$jobHash`` |
+| 提交 | ``$sha`` |
+| 分支 | ``$branch`` |
+| 触发者 | ``$actor`` |
+| 部署环境 | ``$releaseEnv`` |
+| 产物命名 | ``AudioCpp-Desktop-<构建时间>-<任务哈希>.zip`` |
+| 运行记录 | [Actions Run]($runUrl) |
+
+## 实时阶段进度
+"@
+    Set-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $header -Encoding UTF8
+}
