@@ -23,7 +23,6 @@ try {
 }
 $jobHash = ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant().Substring(0, 12)
 $buildId = "$buildTimeStamp-$jobHash"
-$artifactName = "AudioCpp-Desktop-$buildId.zip"
 $releaseTag = "exp-$buildId"
 
 # 实验版本号：日期(yyyy.MMdd，UTC+8) + 构建提交短哈希(7 位)，例如 2026.1230.d057802
@@ -36,6 +35,8 @@ $shortCommit = $sha.Substring(0, [Math]::Min(7, $sha.Length)).ToLowerInvariant()
 $datePart = $versionNow.ToString('yyyy.MMdd')
 $buildVersion = "$datePart.$shortCommit"
 $buildVersionNumeric = "$datePart.0"
+# 最终产物文件名：项目名 + v<构建版本号>，例如 AudioCpp-Desktop-v2026.1230.a6c841b.zip
+$artifactName = "AudioCpp-Desktop-v$buildVersion.zip"
 
 $state = [ordered]@{
     buildId            = $buildId
@@ -110,7 +111,7 @@ if ($env:GITHUB_STEP_SUMMARY) {
 | 分支 | ``$branch`` |
 | 触发者 | ``$actor`` |
 | 部署环境 | ``$releaseEnv`` |
-| 产物命名 | ``AudioCpp-Desktop-<构建时间>-<任务哈希>.zip`` |
+| 产物命名 | ``AudioCpp-Desktop-v<版本号>.zip`` |
 | 运行记录 | [Actions Run]($runUrl) |
 
 ## 实时阶段进度
