@@ -1,6 +1,4 @@
-using System.ComponentModel;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using AudioCppDesktop.Services;
 
 namespace AudioCppDesktop.Models;
@@ -8,7 +6,7 @@ namespace AudioCppDesktop.Models;
 /// <summary>
 /// 模型汇总表的行视图模型：格式化为界面文本，并计算可视化对比条的宽度。
 /// </summary>
-public sealed class ModelSummaryRow : INotifyPropertyChanged
+public sealed class ModelSummaryRow : ObservableRow
 {
     public const double BarMaxWidth = 240;
 
@@ -26,8 +24,6 @@ public sealed class ModelSummaryRow : INotifyPropertyChanged
     private string _speedText = string.Empty;
     private double _callsBarWidth;
     private double _tokensBarWidth;
-
-    public event PropertyChangedEventHandler? PropertyChanged;
 
     public string Model { get; }
     public long Calls { get; private set; }
@@ -58,19 +54,19 @@ public sealed class ModelSummaryRow : INotifyPropertyChanged
     {
         Calls = summary.Calls;
         TotalTokens = summary.TotalTokens;
-        CallsText = ModelStatsFormat.Count(summary.Calls);
-        SuccessFailuresText = $"{ModelStatsFormat.Count(summary.SuccessCalls)} / {ModelStatsFormat.Count(summary.FailureCalls)}";
-        InputTokensText = ModelStatsFormat.Count(summary.InputTokens);
-        OutputTokensText = ModelStatsFormat.Count(summary.OutputTokens);
-        TotalTokensText = ModelStatsFormat.Count(summary.TotalTokens);
-        AvgLatencyText = ModelStatsFormat.Latency(summary.AverageLatencyMs, summary.SuccessCalls > 0);
-        SuccessRateText = ModelStatsFormat.Rate(summary.SuccessRate);
+        CallsText = StatsFormat.Count(summary.Calls);
+        SuccessFailuresText = $"{StatsFormat.Count(summary.SuccessCalls)} / {StatsFormat.Count(summary.FailureCalls)}";
+        InputTokensText = StatsFormat.Count(summary.InputTokens);
+        OutputTokensText = StatsFormat.Count(summary.OutputTokens);
+        TotalTokensText = StatsFormat.Count(summary.TotalTokens);
+        AvgLatencyText = StatsFormat.Latency(summary.AverageLatencyMs, summary.SuccessCalls > 0);
+        SuccessRateText = StatsFormat.Rate(summary.SuccessRate);
         CallsLabel = L10n.Get("modelstats.bar.calls");
         TokensLabel = L10n.Get("modelstats.bar.tokens");
         CallsShareText = L10n.Format("modelstats.bar.calls_meta",
-            ModelStatsFormat.Count(summary.Calls), ModelStatsFormat.PercentOf(summary.Calls, totalCalls));
+            StatsFormat.Count(summary.Calls), StatsFormat.Percent(summary.Calls, totalCalls));
         TokensShareText = L10n.Format("modelstats.bar.tokens_meta",
-            ModelStatsFormat.Count(summary.TotalTokens), ModelStatsFormat.PercentOf(summary.TotalTokens, totalTokens));
+            StatsFormat.Count(summary.TotalTokens), StatsFormat.Percent(summary.TotalTokens, totalTokens));
         SpeedText = L10n.Format("modelstats.bar.speed_meta", AvgLatencyText, SuccessRateText);
     }
 
@@ -82,18 +78,12 @@ public sealed class ModelSummaryRow : INotifyPropertyChanged
         TokensBarWidth = TotalTokens > 0 ? Math.Max(3, tokensWidth) : 0;
     }
 
-    private void SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
-    {
-        if (EqualityComparer<T>.Default.Equals(field, value)) return;
-        field = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-    }
 }
 
 /// <summary>
 /// 最近调用明细表的行视图模型。
 /// </summary>
-public sealed class ModelCallRow : INotifyPropertyChanged
+public sealed class ModelCallRow : ObservableRow
 {
     private string _timeText = string.Empty;
     private string _endpointText = string.Empty;
@@ -103,8 +93,6 @@ public sealed class ModelCallRow : INotifyPropertyChanged
     private string _latencyText = string.Empty;
     private string _statusText = string.Empty;
     private bool _isSuccess;
-
-    public event PropertyChangedEventHandler? PropertyChanged;
 
     public long Id { get; }
     public string Model { get; }
@@ -134,60 +122,12 @@ public sealed class ModelCallRow : INotifyPropertyChanged
             ModelCallStatsService.EndpointSpeech => L10n.Get("modelstats.endpoint.speech"),
             _ => record.Endpoint
         };
-        InputTokensText = ModelStatsFormat.Count(record.InputTokens);
-        OutputTokensText = ModelStatsFormat.Count(record.OutputTokens);
-        TotalTokensText = ModelStatsFormat.Count(record.TotalTokens);
-        LatencyText = ModelStatsFormat.Latency(record.LatencyMs, true);
+        InputTokensText = StatsFormat.Count(record.InputTokens);
+        OutputTokensText = StatsFormat.Count(record.OutputTokens);
+        TotalTokensText = StatsFormat.Count(record.TotalTokens);
+        LatencyText = StatsFormat.Latency(record.LatencyMs, true);
         IsSuccess = record.Success;
         StatusText = L10n.Get(record.Success ? "modelstats.status.success" : "modelstats.status.failure");
     }
 
-    private void SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
-    {
-        if (EqualityComparer<T>.Default.Equals(field, value)) return;
-        field = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-    }
-}
-
-/// <summary>
-/// 模型统计面板的统一数值格式化。
-/// </summary>
-internal static class ModelStatsFormat
-{
-    private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
-
-    public static string Count(long value) => value.ToString("N0", Inv);
-
-    public static string PercentOf(long part, long total)
-    {
-        if (total <= 0 || part <= 0) return "0%";
-        return (part * 100.0 / total).ToString("0.#", Inv) + "%";
-    }
-
-    public static string Rate(double successRate)
-    {
-        if (!double.IsFinite(successRate) || successRate < 0) return "—";
-        return successRate.ToString("0.#", Inv) + "%";
-    }
-
-    public static string Latency(double milliseconds, bool hasSuccess)
-    {
-        if (!hasSuccess) return "—";
-        if (!double.IsFinite(milliseconds) || milliseconds <= 0) return "0 ms";
-        if (milliseconds < 1000)
-        {
-            return $"{milliseconds.ToString("0", Inv)} ms";
-        }
-        if (milliseconds < 60000)
-        {
-            return $"{(milliseconds / 1000.0).ToString("0.##", Inv)} s";
-        }
-        var span = TimeSpan.FromMilliseconds(milliseconds);
-        if (span.TotalHours >= 1)
-        {
-            return $"{(int)span.TotalHours} h {span.Minutes:00} m {span.Seconds:00} s";
-        }
-        return $"{span.Minutes} m {span.Seconds:00} s";
-    }
 }

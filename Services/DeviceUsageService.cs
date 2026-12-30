@@ -112,7 +112,6 @@ public sealed class DeviceUsageService : IDisposable
     public const string CallTypeOther = "other";
     public static readonly TimeSpan OnlineWindow = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan FrequencyWindow = TimeSpan.FromMinutes(1);
-    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private const string DateKeyFormat = "yyyy-MM-dd";
     private const string EndpointSpeech = "/v1/audio/speech";
     private const string EndpointTranscription = "/v1/audio/transcriptions";
@@ -177,8 +176,7 @@ public sealed class DeviceUsageService : IDisposable
             if (receivedBytes > 0) day.ReceivedBytes += receivedBytes;
             if (sentBytes > 0) day.SentBytes += sentBytes;
         }
-        ScheduleSave();
-        Updated?.Invoke();
+        CommitChange();
     }
 
     /// <summary>记录一次成功的 /v1/audio/speech 请求（含音频时长、生成耗时与生成文件大小）。</summary>
@@ -204,26 +202,15 @@ public sealed class DeviceUsageService : IDisposable
             if (_disposed) return;
             var device = GetOrCreateDevice(ip, now);
             device.LastSeenUtc = now;
-            device.SuccessCalls++;
-            if (isMp3) device.Mp3Calls++;
-            else if (isWav) device.WavCalls++;
-            else device.OtherCalls++;
-            device.AudioSeconds += audioSeconds;
-            device.GenerationMs += generationMs;
+            ApplyTtsSuccess(device, isMp3, isWav, audioSeconds, generationMs);
             device.RecentSuccessTicks.Enqueue(now.Ticks);
             PruneFrequency(device, now);
             var day = GetOrCreateDaily(GetLocalDateKey(now));
-            day.SuccessCalls++;
-            if (isMp3) day.Mp3Calls++;
-            else if (isWav) day.WavCalls++;
-            else day.OtherCalls++;
-            day.AudioSeconds += audioSeconds;
-            day.GenerationMs += generationMs;
+            ApplyTtsSuccess(day, isMp3, isWav, audioSeconds, generationMs);
             AppendCallLocked(ip, now, CallTypeSpeech, EndpointSpeech, success: true,
                 model, normalizedFormat, generationMs, audioSeconds, fileSizeBytes, 200, null);
         }
-        ScheduleSave();
-        Updated?.Invoke();
+        CommitChange();
     }
 
     /// <summary>记录一次失败的 TTS 请求（HTTP 非 2xx 或网关/转码错误），失败请求单独计数。</summary>
@@ -247,8 +234,7 @@ public sealed class DeviceUsageService : IDisposable
             AppendCallLocked(ip, now, CallTypeSpeech, EndpointSpeech, success: false,
                 model, format, latencyMs, 0, 0, statusCode, error);
         }
-        ScheduleSave();
-        Updated?.Invoke();
+        CommitChange();
     }
 
     /// <summary>记录一次成功的 /v1/audio/transcriptions 请求（仅计入调用历史，不计入 TTS 用量计数）。</summary>
@@ -269,8 +255,7 @@ public sealed class DeviceUsageService : IDisposable
             AppendCallLocked(ip, now, CallTypeTranscription, EndpointTranscription, success: true,
                 model, null, latencyMs, audioSeconds, 0, statusCode, null);
         }
-        ScheduleSave();
-        Updated?.Invoke();
+        CommitChange();
     }
 
     /// <summary>记录一次失败的 /v1/audio/transcriptions 请求（仅计入调用历史）。</summary>
@@ -290,8 +275,7 @@ public sealed class DeviceUsageService : IDisposable
             AppendCallLocked(ip, now, CallTypeTranscription, EndpointTranscription, success: false,
                 model, null, latencyMs, 0, 0, statusCode, error);
         }
-        ScheduleSave();
-        Updated?.Invoke();
+        CommitChange();
     }
 
     /// <summary>记录一次其他 HTTP 请求（非 speech / transcriptions），仅写入调用历史。</summary>
@@ -315,8 +299,7 @@ public sealed class DeviceUsageService : IDisposable
             AppendCallLocked(ip, now, CallTypeOther, normalizedEndpoint, success,
                 null, null, latencyMs, 0, 0, statusCode, error);
         }
-        ScheduleSave();
-        Updated?.Invoke();
+        CommitChange();
     }
 
     /// <summary>
@@ -350,6 +333,23 @@ public sealed class DeviceUsageService : IDisposable
             }
             return new DeviceCallPage(ip, items, total, offset, limit, offset + count < total);
         }
+    }
+
+    private void CommitChange()
+    {
+        ScheduleSave();
+        Updated?.Invoke();
+    }
+
+    private static void ApplyTtsSuccess(
+        UsageTotals totals, bool isMp3, bool isWav, double audioSeconds, double generationMs)
+    {
+        totals.SuccessCalls++;
+        if (isMp3) totals.Mp3Calls++;
+        else if (isWav) totals.WavCalls++;
+        else totals.OtherCalls++;
+        totals.AudioSeconds += audioSeconds;
+        totals.GenerationMs += generationMs;
     }
 
     /// <summary>向指定设备的调用历史追加一条记录（调用方需持有 _lock）。</summary>
@@ -686,12 +686,7 @@ public sealed class DeviceUsageService : IDisposable
 
             try
             {
-                var directory = Path.GetDirectoryName(_storagePath);
-                if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
-                var json = JsonSerializer.Serialize(snapshot, IndentedJsonOptions);
-                var tempPath = _storagePath + ".tmp";
-                File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                File.Move(tempPath, _storagePath, overwrite: true);
+                JsonFileStorage.WriteAtomic(_storagePath, JsonSerializer.Serialize(snapshot, JsonFileStorage.Indented));
             }
             catch
             {
@@ -713,34 +708,29 @@ public sealed class DeviceUsageService : IDisposable
         SaveNow();
     }
 
-    private sealed class DeviceState
+    private abstract class UsageTotals
+    {
+        public long SuccessCalls;
+        public long FailureCalls;
+        public long WavCalls;
+        public long Mp3Calls;
+        public long OtherCalls;
+        public double AudioSeconds;
+        public double GenerationMs;
+        public long ReceivedBytes;
+        public long SentBytes;
+    }
+
+    private sealed class DeviceState : UsageTotals
     {
         public string DeviceId = string.Empty;
         public DateTime FirstSeenUtc;
         public DateTime LastSeenUtc;
-        public long SuccessCalls;
-        public long FailureCalls;
-        public long WavCalls;
-        public long Mp3Calls;
-        public long OtherCalls;
-        public double AudioSeconds;
-        public double GenerationMs;
-        public long ReceivedBytes;
-        public long SentBytes;
         public readonly Queue<long> RecentSuccessTicks = new();
     }
 
-    private sealed class DailyState
+    private sealed class DailyState : UsageTotals
     {
-        public long SuccessCalls;
-        public long FailureCalls;
-        public long WavCalls;
-        public long Mp3Calls;
-        public long OtherCalls;
-        public double AudioSeconds;
-        public double GenerationMs;
-        public long ReceivedBytes;
-        public long SentBytes;
     }
 
     private sealed class PersistedState

@@ -22,8 +22,6 @@ namespace AudioCppDesktop;
 
 public partial class MainWindow : Window
 {
-    // 复用带缩进的序列化选项，避免每次保存设置时重复创建 JsonSerializerOptions（CA1869）
-    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private readonly string _settingsPath = Path.Combine(AppContext.BaseDirectory, "gui_settings.json");
     private readonly ServerManager _server = new();
     private readonly Dictionary<string, CancellationTokenSource> _downloadTokens = [];
@@ -154,29 +152,11 @@ public partial class MainWindow : Window
         _recommendedCatalogView = new ListCollectionView(_catalog);
         _ttsCatalogView = new ListCollectionView(_catalog);
         _asrCatalogView = new ListCollectionView(_catalog);
-        ModelGridRec.ItemsSource = _recommendedCatalogView;
-        ModelGridTts.ItemsSource = _ttsCatalogView;
-        ModelGridAsr.ItemsSource = _asrCatalogView;
+        BindDataSources();
         UpdateReferenceFilterAvailability();
-        InstalledModelChips.ItemsSource = _installedModels;
-        VoicesGrid.ItemsSource = _voices;
-        DevicesGrid.ItemsSource = _deviceUsageRows;
-        DailyUsageGrid.ItemsSource = _dailyUsageRows;
-        DevHistoryGrid.ItemsSource = _selectedDeviceCallRows;
-        ModelSummaryGrid.ItemsSource = _modelSummaryRows;
-        ModelCallsGrid.ItemsSource = _modelCallRows;
-        ModelBarsList.ItemsSource = _modelSummaryRows;
-        _deviceUsagePushTimer.Tick += (_, _) =>
-        {
-            _deviceUsagePushTimer.Stop();
-            RefreshDeviceUsage();
-        };
+        AttachPushTimer(_deviceUsagePushTimer, RefreshDeviceUsage);
         _deviceUsageClockTimer.Tick += (_, _) => RefreshDeviceUsage();
-        _modelStatsPushTimer.Tick += (_, _) =>
-        {
-            _modelStatsPushTimer.Stop();
-            RefreshModelStats();
-        };
+        AttachPushTimer(_modelStatsPushTimer, RefreshModelStats);
         _modelStatsClockTimer.Tick += (_, _) => RefreshModelStats();
         // 只读日志无需撤销栈，避免 RichTextBox 保留已移除段落的引用
         TxtLogs.IsUndoEnabled = false;
@@ -769,6 +749,67 @@ public partial class MainWindow : Window
         else EnterLightweightMode();
     }
 
+    // 界面数据源绑定表：构造、进入/退出轻量模式共用同一份控件与数据源映射
+    private IEnumerable<(ItemsControl Control, System.Collections.IEnumerable? Source)> DataSourceBindings()
+    {
+        yield return (ModelGridRec, _recommendedCatalogView);
+        yield return (ModelGridTts, _ttsCatalogView);
+        yield return (ModelGridAsr, _asrCatalogView);
+        yield return (InstalledModelChips, _installedModels);
+        yield return (VoicesGrid, _voices);
+        yield return (DevicesGrid, _deviceUsageRows);
+        yield return (DailyUsageGrid, _dailyUsageRows);
+        yield return (DevHistoryGrid, _selectedDeviceCallRows);
+        yield return (ModelSummaryGrid, _modelSummaryRows);
+        yield return (ModelCallsGrid, _modelCallRows);
+        yield return (ModelBarsList, _modelSummaryRows);
+    }
+
+    private void BindDataSources()
+    {
+        foreach (var (control, source) in DataSourceBindings()) control.ItemsSource = source;
+    }
+
+    private void UnbindDataSources()
+    {
+        foreach (var (control, _) in DataSourceBindings()) control.ItemsSource = null;
+    }
+
+    private void AttachPushTimer(System.Windows.Threading.DispatcherTimer timer, Action refresh)
+    {
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            refresh();
+        };
+    }
+
+    // 事件驱动节流：定时器窗口内只触发一次刷新，随后由每秒定时器继续校准
+    private void ScheduleThrottledRefresh(System.Windows.Threading.DispatcherTimer timer, Action refresh)
+    {
+        if (_lightweight || _isShuttingDown) return;
+        if (timer.IsEnabled) return;
+        timer.Start();
+    }
+
+    private static string? TryGetSelectedTag(System.Windows.Controls.ComboBox comboBox)
+    {
+        return comboBox.SelectedItem is ComboBoxItem { Tag: string tag } && !string.IsNullOrWhiteSpace(tag)
+            ? tag
+            : null;
+    }
+
+    private bool ConfirmReset(string titleKey, string bodyKey)
+    {
+        var confirm = System.Windows.MessageBox.Show(
+            this,
+            L10n.Get(bodyKey),
+            L10n.Get(titleKey),
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        return confirm == MessageBoxResult.Yes;
+    }
+
     // 轻量模式：释放日志文档、表格数据源等界面资源，后台服务/下载/托盘保持不变
     private void EnterLightweightMode()
     {
@@ -808,22 +849,8 @@ public partial class MainWindow : Window
         _selectedDeviceId = (DevicesGrid.SelectedItem as DeviceUsageRow)?.DeviceId;
 
         // 释放界面数据源与日志文档，让行容器、文本布局对象等可被回收
-        ModelGridRec.ItemsSource = null;
-        ModelGridTts.ItemsSource = null;
-        ModelGridAsr.ItemsSource = null;
-        VoicesGrid.ItemsSource = null;
-        DevicesGrid.ItemsSource = null;
-        DailyUsageGrid.ItemsSource = null;
-        DevHistoryGrid.ItemsSource = null;
-        _selectedDeviceCallRows.Clear();
-        _deviceCallHistoryDeviceId = null;
-        _deviceCallLoadedCount = 0;
-        _deviceCallTotal = 0;
-        _deviceCallHasMore = false;
-        ModelSummaryGrid.ItemsSource = null;
-        ModelCallsGrid.ItemsSource = null;
-        ModelBarsList.ItemsSource = null;
-        InstalledModelChips.ItemsSource = null;
+        UnbindDataSources();
+        ResetDeviceCallHistoryState(null);
         TxtLogs.Document = CreateLogDocument();
 
         ScheduleLightweightTrim();
@@ -837,17 +864,7 @@ public partial class MainWindow : Window
         _lightweightVersion++;
         var restoreDeviceId = _selectedDeviceId;
 
-        InstalledModelChips.ItemsSource = _installedModels;
-        ModelGridRec.ItemsSource = _recommendedCatalogView;
-        ModelGridTts.ItemsSource = _ttsCatalogView;
-        ModelGridAsr.ItemsSource = _asrCatalogView;
-        VoicesGrid.ItemsSource = _voices;
-        DevicesGrid.ItemsSource = _deviceUsageRows;
-        DailyUsageGrid.ItemsSource = _dailyUsageRows;
-        DevHistoryGrid.ItemsSource = _selectedDeviceCallRows;
-        ModelSummaryGrid.ItemsSource = _modelSummaryRows;
-        ModelCallsGrid.ItemsSource = _modelCallRows;
-        ModelBarsList.ItemsSource = _modelSummaryRows;
+        BindDataSources();
         _selectedDeviceId = restoreDeviceId;
         if (_lightweightVoicesSelection >= 0 && _lightweightVoicesSelection < _voices.Count)
         {
@@ -880,13 +897,7 @@ public partial class MainWindow : Window
 
     private void ResetDevices_Click(object sender, RoutedEventArgs e)
     {
-        var confirm = System.Windows.MessageBox.Show(
-            this,
-            L10n.Get("devices.reset_confirm_body"),
-            L10n.Get("devices.reset_confirm_title"),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-        if (confirm != MessageBoxResult.Yes) return;
+        if (!ConfirmReset("devices.reset_confirm_title", "devices.reset_confirm_body")) return;
         _selectedDeviceId = null;
         DevicesGrid.SelectedItem = null;
         _server.DeviceUsage.Reset();
@@ -904,10 +915,7 @@ public partial class MainWindow : Window
 
     private void ScheduleDeviceUsageRefresh()
     {
-        if (_lightweight || _isShuttingDown) return;
-        // 事件驱动节流：250 ms 窗口内只触发一次刷新，随后由每秒定时器继续校准
-        if (_deviceUsagePushTimer.IsEnabled) return;
-        _deviceUsagePushTimer.Start();
+        ScheduleThrottledRefresh(_deviceUsagePushTimer, RefreshDeviceUsage);
     }
 
     private void RefreshDeviceUsage()
@@ -935,106 +943,113 @@ public partial class MainWindow : Window
     {
         TxtDevOnlineValue.Text = $"{snapshot.OnlineDevices} / {snapshot.TotalDevices}";
         TxtDevOnlineSub.Text = L10n.Format("devices.online_sub", snapshot.TotalDevices);
-        TxtDevFreqValue.Text = DeviceUsageFormat.Frequency(snapshot.TotalCallsPerMinute);
+        TxtDevFreqValue.Text = StatsFormat.Frequency(snapshot.TotalCallsPerMinute);
         TxtDevFreqSub.Text = L10n.Get("devices.freq_sub");
-        TxtDevCallsValue.Text = DeviceUsageFormat.Count(snapshot.TotalSuccessCalls);
-        TxtDevCallsSub.Text = L10n.Format("devices.calls_sub", DeviceUsageFormat.Count(snapshot.TotalFailureCalls));
-        TxtDevAudioValue.Text = DeviceUsageFormat.AudioDuration(snapshot.TotalAudioSeconds);
+        TxtDevCallsValue.Text = StatsFormat.Count(snapshot.TotalSuccessCalls);
+        TxtDevCallsSub.Text = L10n.Format("devices.calls_sub", StatsFormat.Count(snapshot.TotalFailureCalls));
+        TxtDevAudioValue.Text = StatsFormat.AudioDuration(snapshot.TotalAudioSeconds);
         TxtDevAudioSub.Text = L10n.Get("devices.audio_sub");
-        TxtDevGenValue.Text = DeviceUsageFormat.GenerationTime(snapshot.TotalGenerationMs);
+        TxtDevGenValue.Text = StatsFormat.DurationMs(snapshot.TotalGenerationMs);
         TxtDevGenSub.Text = snapshot.TotalSuccessCalls > 0
             ? L10n.Format("devices.gen_sub",
-                DeviceUsageFormat.AverageGeneration(snapshot.TotalGenerationMs, snapshot.TotalSuccessCalls))
+                StatsFormat.AverageGeneration(snapshot.TotalGenerationMs, snapshot.TotalSuccessCalls))
             : L10n.Get("devices.gen_sub_empty");
         TxtDevShareValue.Text =
-            $"{DeviceUsageFormat.Percent(snapshot.TotalWavCalls, snapshot.TotalSuccessCalls)} / " +
-            DeviceUsageFormat.Percent(snapshot.TotalMp3Calls, snapshot.TotalSuccessCalls);
+            $"{StatsFormat.Percent(snapshot.TotalWavCalls, snapshot.TotalSuccessCalls)} / " +
+            StatsFormat.Percent(snapshot.TotalMp3Calls, snapshot.TotalSuccessCalls);
         TxtDevShareSub.Text = L10n.Format("devices.share_sub",
-            DeviceUsageFormat.Count(snapshot.TotalWavCalls), DeviceUsageFormat.Count(snapshot.TotalMp3Calls));
-        TxtDevRecvValue.Text = DeviceUsageFormat.Bytes(snapshot.TotalReceivedBytes);
+            StatsFormat.Count(snapshot.TotalWavCalls), StatsFormat.Count(snapshot.TotalMp3Calls));
+        TxtDevRecvValue.Text = StatsFormat.Bytes(snapshot.TotalReceivedBytes);
         TxtDevRecvSub.Text = L10n.Get("devices.recv_sub");
-        TxtDevSentValue.Text = DeviceUsageFormat.Bytes(snapshot.TotalSentBytes);
+        TxtDevSentValue.Text = StatsFormat.Bytes(snapshot.TotalSentBytes);
         TxtDevSentSub.Text = L10n.Get("devices.sent_sub");
+    }
+
+    // 按主键把目标集合同步为源快照：已存在的行就地更新，缺失的行按需插入，
+    // 过期行移除；未要求保留原顺序时再按快照顺序移动/插入到目标位置。
+    private static void SyncRows<TItem, TRow, TKey>(
+        ObservableCollection<TRow> target,
+        IReadOnlyList<TItem> items,
+        Func<TItem, TKey> itemKey,
+        Func<TRow, TKey> rowKey,
+        Action<TRow, TItem> update,
+        Func<TItem, TRow> create,
+        IEqualityComparer<TKey>? keyComparer = null,
+        bool insertNewAtFront = false,
+        bool preserveExistingOrder = false)
+        where TKey : notnull
+    {
+        var comparer = keyComparer ?? EqualityComparer<TKey>.Default;
+        var existing = new Dictionary<TKey, TRow>(comparer);
+        foreach (var row in target)
+        {
+            existing[rowKey(row)] = row;
+        }
+
+        var incoming = new HashSet<TKey>(comparer);
+        var desired = new List<TRow>(items.Count);
+        foreach (var item in items)
+        {
+            var key = itemKey(item);
+            incoming.Add(key);
+            if (existing.TryGetValue(key, out var row))
+            {
+                update(row, item);
+            }
+            else
+            {
+                row = create(item);
+                existing[key] = row;
+                if (insertNewAtFront) target.Insert(0, row);
+            }
+            desired.Add(row);
+        }
+
+        for (var i = target.Count - 1; i >= 0; i--)
+        {
+            if (!incoming.Contains(rowKey(target[i])))
+            {
+                target.RemoveAt(i);
+            }
+        }
+        if (preserveExistingOrder) return;
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var wanted = desired[i];
+            if (i < target.Count && ReferenceEquals(target[i], wanted)) continue;
+            var currentIndex = target.IndexOf(wanted);
+            if (currentIndex >= 0) target.Move(currentIndex, i);
+            else target.Insert(i, wanted);
+        }
     }
 
     private void SyncDeviceRows(DeviceUsageSnapshot snapshot)
     {
-        var existing = new Dictionary<string, DeviceUsageRow>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in _deviceUsageRows)
-        {
-            existing[row.DeviceId] = row;
-        }
-
-        var incoming = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in snapshot.Devices)
-        {
-            incoming.Add(item.DeviceId);
-            if (existing.TryGetValue(item.DeviceId, out var row))
-            {
-                row.Update(item);
-                continue;
-            }
-            // 新设备按最近发现时间插入列表顶部；已有设备保持原位，避免每秒刷新导致行跳动
-            var newRow = new DeviceUsageRow(item);
-            _deviceUsageRows.Insert(0, newRow);
-            existing[item.DeviceId] = newRow;
-        }
-
-        for (var i = _deviceUsageRows.Count - 1; i >= 0; i--)
-        {
-            if (!incoming.Contains(_deviceUsageRows[i].DeviceId))
-            {
-                _deviceUsageRows.RemoveAt(i);
-            }
-        }
+        // 新设备按最近发现时间插入列表顶部；已有设备保持原位，避免每秒刷新导致行跳动
+        SyncRows(
+            _deviceUsageRows,
+            snapshot.Devices,
+            item => item.DeviceId,
+            row => row.DeviceId,
+            (row, item) => row.Update(item),
+            item => new DeviceUsageRow(item),
+            StringComparer.OrdinalIgnoreCase,
+            insertNewAtFront: true,
+            preserveExistingOrder: true);
     }
 
     private void SyncDailyRows(DeviceUsageSnapshot snapshot)
     {
-        var existing = new Dictionary<string, DailyUsageRow>(StringComparer.Ordinal);
-        foreach (var row in _dailyUsageRows)
-        {
-            existing[row.DateKey] = row;
-        }
-
-        var incoming = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var day in snapshot.Days)
-        {
-            incoming.Add(day.DateKey);
-            if (existing.TryGetValue(day.DateKey, out var row))
-            {
-                row.Update(day);
-            }
-            else
-            {
-                row = new DailyUsageRow(day);
-                _dailyUsageRows.Add(row);
-                existing[day.DateKey] = row;
-            }
-        }
-        for (var i = _dailyUsageRows.Count - 1; i >= 0; i--)
-        {
-            if (!incoming.Contains(_dailyUsageRows[i].DateKey))
-            {
-                _dailyUsageRows.RemoveAt(i);
-            }
-        }
         // 按快照顺序（最新日期在前）排列，跨天时自动补入新日期并移除过期行
-        for (var i = 0; i < snapshot.Days.Count && i < _dailyUsageRows.Count; i++)
-        {
-            var wanted = snapshot.Days[i].DateKey;
-            if (string.Equals(_dailyUsageRows[i].DateKey, wanted, StringComparison.Ordinal)) continue;
-            var targetIndex = -1;
-            for (var j = i + 1; j < _dailyUsageRows.Count; j++)
-            {
-                if (string.Equals(_dailyUsageRows[j].DateKey, wanted, StringComparison.Ordinal))
-                {
-                    targetIndex = j;
-                    break;
-                }
-            }
-            if (targetIndex >= 0) _dailyUsageRows.Move(targetIndex, i);
-        }
+        SyncRows(
+            _dailyUsageRows,
+            snapshot.Days,
+            item => item.DateKey,
+            row => row.DateKey,
+            (row, item) => row.Update(item),
+            item => new DailyUsageRow(item),
+            StringComparer.Ordinal);
     }
 
     private void UpdateSelectedDeviceDetail(DeviceUsageRow? row)
@@ -1060,22 +1075,14 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(deviceId))
         {
-            _deviceCallHistoryDeviceId = null;
-            _selectedDeviceCallRows.Clear();
-            _deviceCallLoadedCount = 0;
-            _deviceCallTotal = 0;
-            _deviceCallHasMore = false;
+            ResetDeviceCallHistoryState(null);
             UpdateDeviceCallHistoryUi();
             return;
         }
         if (resetLoadedCount
             || !string.Equals(_deviceCallHistoryDeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
         {
-            _deviceCallHistoryDeviceId = deviceId;
-            _selectedDeviceCallRows.Clear();
-            _deviceCallLoadedCount = 0;
-            _deviceCallTotal = 0;
-            _deviceCallHasMore = false;
+            ResetDeviceCallHistoryState(deviceId);
         }
         if (_lightweight || _isShuttingDown)
         {
@@ -1093,45 +1100,24 @@ public partial class MainWindow : Window
         UpdateDeviceCallHistoryUi();
     }
 
+    private void ResetDeviceCallHistoryState(string? deviceId)
+    {
+        _deviceCallHistoryDeviceId = deviceId;
+        _selectedDeviceCallRows.Clear();
+        _deviceCallLoadedCount = 0;
+        _deviceCallTotal = 0;
+        _deviceCallHasMore = false;
+    }
+
     private void SyncDeviceCallRows(IReadOnlyList<DeviceCallRecord> records)
     {
-        var existing = new Dictionary<long, DeviceCallRow>();
-        foreach (var row in _selectedDeviceCallRows)
-        {
-            existing[row.Id] = row;
-        }
-
-        var incoming = new HashSet<long>();
-        var desired = new List<DeviceCallRow>(records.Count);
-        foreach (var record in records)
-        {
-            incoming.Add(record.Id);
-            if (existing.TryGetValue(record.Id, out var row))
-            {
-                row.Update(record);
-                desired.Add(row);
-            }
-            else
-            {
-                desired.Add(new DeviceCallRow(record));
-            }
-        }
-
-        for (var i = _selectedDeviceCallRows.Count - 1; i >= 0; i--)
-        {
-            if (!incoming.Contains(_selectedDeviceCallRows[i].Id))
-            {
-                _selectedDeviceCallRows.RemoveAt(i);
-            }
-        }
-        for (var i = 0; i < desired.Count; i++)
-        {
-            var target = desired[i];
-            if (i < _selectedDeviceCallRows.Count && ReferenceEquals(_selectedDeviceCallRows[i], target)) continue;
-            var currentIndex = _selectedDeviceCallRows.IndexOf(target);
-            if (currentIndex >= 0) _selectedDeviceCallRows.Move(currentIndex, i);
-            else _selectedDeviceCallRows.Insert(i, target);
-        }
+        SyncRows(
+            _selectedDeviceCallRows,
+            records,
+            item => item.Id,
+            row => row.Id,
+            (row, item) => row.Update(item),
+            item => new DeviceCallRow(item));
     }
 
     private void UpdateDeviceCallHistoryUi()
@@ -1144,7 +1130,7 @@ public partial class MainWindow : Window
         BtnDevHistoryMore.Visibility = hasDevice ? Visibility.Visible : Visibility.Collapsed;
         TxtDevHistoryEmpty.Text = L10n.Get("devices.history.empty");
         TxtDevHistoryPager.Text = L10n.Format("devices.history.pager",
-            DeviceUsageFormat.Count(_deviceCallLoadedCount), DeviceUsageFormat.Count(_deviceCallTotal));
+            StatsFormat.Count(_deviceCallLoadedCount), StatsFormat.Count(_deviceCallTotal));
         BtnDevHistoryMore.Content = L10n.Get("devices.history.load_more");
         BtnDevHistoryMore.IsEnabled = _deviceCallHasMore;
     }
@@ -1152,7 +1138,8 @@ public partial class MainWindow : Window
     private void DevHistorySort_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initializing) return;
-        if (CmbDevHistorySort.SelectedItem is ComboBoxItem { Tag: string tag } && !string.IsNullOrWhiteSpace(tag))
+        var tag = TryGetSelectedTag(CmbDevHistorySort);
+        if (tag is not null)
         {
             _deviceCallSortDescending = !string.Equals(tag, "asc", StringComparison.OrdinalIgnoreCase);
         }
@@ -1181,7 +1168,8 @@ public partial class MainWindow : Window
     private void ModelStatsRange_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initializing) return;
-        if (CmbModelStatsRange.SelectedItem is ComboBoxItem { Tag: string tag } && !string.IsNullOrWhiteSpace(tag))
+        var tag = TryGetSelectedTag(CmbModelStatsRange);
+        if (tag is not null)
         {
             _modelStatsRangeTag = tag;
         }
@@ -1195,22 +1183,14 @@ public partial class MainWindow : Window
 
     private void ResetModelStats_Click(object sender, RoutedEventArgs e)
     {
-        var confirm = System.Windows.MessageBox.Show(
-            this,
-            L10n.Get("modelstats.reset_confirm_body"),
-            L10n.Get("modelstats.reset_confirm_title"),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-        if (confirm != MessageBoxResult.Yes) return;
+        if (!ConfirmReset("modelstats.reset_confirm_title", "modelstats.reset_confirm_body")) return;
         _server.ModelCallStats.Reset();
         RefreshModelStats();
     }
 
     private void ScheduleModelStatsRefresh()
     {
-        if (_lightweight || _isShuttingDown) return;
-        if (_modelStatsPushTimer.IsEnabled) return;
-        _modelStatsPushTimer.Start();
+        ScheduleThrottledRefresh(_modelStatsPushTimer, RefreshModelStats);
     }
 
     private (DateTime? FromUtc, DateTime? ToUtc) ResolveModelStatsRange()
@@ -1241,16 +1221,16 @@ public partial class MainWindow : Window
 
     private void UpdateModelStatsOverview(ModelCallStatsSnapshot snapshot)
     {
-        TxtModelCallsValue.Text = ModelStatsFormat.Count(snapshot.MatchedCalls);
+        TxtModelCallsValue.Text = StatsFormat.Count(snapshot.MatchedCalls);
         TxtModelCallsSub.Text = L10n.Format("modelstats.calls_sub",
-            ModelStatsFormat.Count(snapshot.SuccessCalls), ModelStatsFormat.Count(snapshot.FailureCalls));
-        TxtModelRateValue.Text = snapshot.MatchedCalls > 0 ? ModelStatsFormat.Rate(snapshot.SuccessRate) : "—";
+            StatsFormat.Count(snapshot.SuccessCalls), StatsFormat.Count(snapshot.FailureCalls));
+        TxtModelRateValue.Text = snapshot.MatchedCalls > 0 ? StatsFormat.Rate(snapshot.SuccessRate) : "—";
         TxtModelRateSub.Text = L10n.Get("modelstats.success_rate_sub");
-        TxtModelTokensValue.Text = ModelStatsFormat.Count(snapshot.TotalTokens);
+        TxtModelTokensValue.Text = StatsFormat.Count(snapshot.TotalTokens);
         TxtModelTokensSub.Text = L10n.Get("modelstats.tokens_sub");
-        TxtModelIoValue.Text = $"{ModelStatsFormat.Count(snapshot.InputTokens)} / {ModelStatsFormat.Count(snapshot.OutputTokens)}";
+        TxtModelIoValue.Text = $"{StatsFormat.Count(snapshot.InputTokens)} / {StatsFormat.Count(snapshot.OutputTokens)}";
         TxtModelIoSub.Text = L10n.Get("modelstats.io_sub");
-        TxtModelLatencyValue.Text = snapshot.SuccessCalls > 0 ? ModelStatsFormat.Latency(snapshot.AverageLatencyMs, true) : "—";
+        TxtModelLatencyValue.Text = snapshot.SuccessCalls > 0 ? StatsFormat.Latency(snapshot.AverageLatencyMs, true) : "—";
         TxtModelLatencySub.Text = L10n.Get("modelstats.latency_sub");
         TxtModelCountValue.Text = snapshot.Models.Count.ToString(CultureInfo.InvariantCulture);
         TxtModelCountSub.Text = L10n.Get("modelstats.models_sub");
@@ -1258,50 +1238,15 @@ public partial class MainWindow : Window
 
     private void SyncModelSummaryRows(ModelCallStatsSnapshot snapshot)
     {
-        var existing = new Dictionary<string, ModelSummaryRow>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in _modelSummaryRows)
-        {
-            existing[row.Model] = row;
-        }
-
-        var incoming = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var summary in snapshot.Models)
-        {
-            incoming.Add(summary.Model);
-            if (existing.TryGetValue(summary.Model, out var row))
-            {
-                row.Update(summary, snapshot.MatchedCalls, snapshot.TotalTokens);
-            }
-            else
-            {
-                row = new ModelSummaryRow(summary, snapshot.MatchedCalls, snapshot.TotalTokens);
-                _modelSummaryRows.Add(row);
-                existing[summary.Model] = row;
-            }
-        }
-        for (var i = _modelSummaryRows.Count - 1; i >= 0; i--)
-        {
-            if (!incoming.Contains(_modelSummaryRows[i].Model))
-            {
-                _modelSummaryRows.RemoveAt(i);
-            }
-        }
         // 按快照顺序（调用次数降序）排列，已有行尽量原位更新
-        for (var i = 0; i < snapshot.Models.Count && i < _modelSummaryRows.Count; i++)
-        {
-            var wanted = snapshot.Models[i].Model;
-            if (string.Equals(_modelSummaryRows[i].Model, wanted, StringComparison.OrdinalIgnoreCase)) continue;
-            var targetIndex = -1;
-            for (var j = i + 1; j < _modelSummaryRows.Count; j++)
-            {
-                if (string.Equals(_modelSummaryRows[j].Model, wanted, StringComparison.OrdinalIgnoreCase))
-                {
-                    targetIndex = j;
-                    break;
-                }
-            }
-            if (targetIndex >= 0) _modelSummaryRows.Move(targetIndex, i);
-        }
+        SyncRows(
+            _modelSummaryRows,
+            snapshot.Models,
+            item => item.Model,
+            row => row.Model,
+            (row, item) => row.Update(item, snapshot.MatchedCalls, snapshot.TotalTokens),
+            item => new ModelSummaryRow(item, snapshot.MatchedCalls, snapshot.TotalTokens),
+            StringComparer.OrdinalIgnoreCase);
 
         double maxCalls = 0;
         long maxTokens = 0;
@@ -1320,43 +1265,13 @@ public partial class MainWindow : Window
 
     private void SyncModelCallRows(ModelCallStatsSnapshot snapshot)
     {
-        var existing = new Dictionary<long, ModelCallRow>();
-        foreach (var row in _modelCallRows)
-        {
-            existing[row.Id] = row;
-        }
-
-        var incoming = new HashSet<long>();
-        var desired = new List<ModelCallRow>(snapshot.Calls.Count);
-        foreach (var record in snapshot.Calls)
-        {
-            incoming.Add(record.Id);
-            if (existing.TryGetValue(record.Id, out var row))
-            {
-                row.Update(record);
-                desired.Add(row);
-            }
-            else
-            {
-                desired.Add(new ModelCallRow(record));
-            }
-        }
-
-        for (var i = _modelCallRows.Count - 1; i >= 0; i--)
-        {
-            if (!incoming.Contains(_modelCallRows[i].Id))
-            {
-                _modelCallRows.RemoveAt(i);
-            }
-        }
-        for (var i = 0; i < desired.Count; i++)
-        {
-            var target = desired[i];
-            if (i < _modelCallRows.Count && ReferenceEquals(_modelCallRows[i], target)) continue;
-            var currentIndex = _modelCallRows.IndexOf(target);
-            if (currentIndex >= 0) _modelCallRows.Move(currentIndex, i);
-            else _modelCallRows.Insert(i, target);
-        }
+        SyncRows(
+            _modelCallRows,
+            snapshot.Calls,
+            item => item.Id,
+            row => row.Id,
+            (row, item) => row.Update(item),
+            item => new ModelCallRow(item));
     }
 
     private void UpdateModelStatsScopeText(DateTime? fromUtc, DateTime? toUtc, ModelCallStatsSnapshot snapshot)
@@ -1701,7 +1616,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            var json = JsonSerializer.Serialize(_settings, IndentedJsonOptions);
+            var json = JsonSerializer.Serialize(_settings, JsonFileStorage.Indented);
             File.WriteAllText(_settingsPath, json);
         }
         catch

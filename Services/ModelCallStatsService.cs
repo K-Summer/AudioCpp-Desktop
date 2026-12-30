@@ -164,7 +164,6 @@ public sealed class ModelCallStatsService : IDisposable
     public const string EndpointSpeech = "speech";
     public const string EndpointTranscription = "transcription";
     private const string DayFileFormat = "yyyy-MM-dd";
-    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
 
     private readonly object _lock = new();
     private readonly object _ioLock = new();
@@ -556,11 +555,9 @@ public sealed class ModelCallStatsService : IDisposable
                         Date = dayKey,
                         Calls = entry.Calls
                     };
-                    var json = JsonSerializer.Serialize(snapshot, IndentedJsonOptions);
+                    var json = JsonSerializer.Serialize(snapshot, JsonFileStorage.Indented);
                     var path = Path.Combine(_storageDirectory, dayKey + ".json");
-                    var tempPath = path + ".tmp";
-                    File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                    File.Move(tempPath, path, overwrite: true);
+                    JsonFileStorage.WriteAtomic(path, json);
                     writtenKeys.Add(dayKey);
                 }
             }

@@ -530,7 +530,7 @@ internal static class LocalHttpMp3Proxy
     {
         model = null;
         audioFile = null;
-        var boundary = ExtractBoundary(contentType);
+        var boundary = string.IsNullOrWhiteSpace(contentType) ? null : ExtractParameter(contentType, "boundary");
         if (string.IsNullOrEmpty(boundary) || body.Length == 0) return;
 
         var delimiter = Encoding.ASCII.GetBytes("--" + boundary);
@@ -586,23 +586,11 @@ internal static class LocalHttpMp3Proxy
             if (colon <= 0) continue;
             if (!string.Equals(line[..colon].Trim(), "Content-Disposition", StringComparison.OrdinalIgnoreCase)) continue;
             var value = line[(colon + 1)..];
-            name = ExtractQuotedParameter(value, "name");
-            var fileName = ExtractQuotedParameter(value, "filename");
+            name = ExtractParameter(value, "name");
+            var fileName = ExtractParameter(value, "filename");
             hasFileName = !string.IsNullOrEmpty(fileName);
             return;
         }
-    }
-
-    private static string? ExtractBoundary(string? contentType)
-    {
-        if (string.IsNullOrWhiteSpace(contentType)) return null;
-        return ExtractParameter(contentType, "boundary");
-    }
-
-    private static string? ExtractQuotedParameter(string headerValue, string parameter)
-    {
-        var value = ExtractParameter(headerValue, parameter);
-        return value;
     }
 
     private static string? ExtractParameter(string headerValue, string parameter)
@@ -772,16 +760,7 @@ internal static class LocalHttpMp3Proxy
     }
 
     private static int IndexOfHeaderEnd(byte[] data, int length)
-    {
-        for (var i = 0; i + 3 < length; i++)
-        {
-            if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n')
-            {
-                return i;
-            }
-        }
-        return -1;
-    }
+        => IndexOfHeaderEnd(data.AsSpan(0, length));
 
     private static bool TryParseRequest(ReadOnlySpan<byte> headerBytes, out ParsedRequest request)
     {
@@ -861,8 +840,7 @@ internal static class LocalHttpMp3Proxy
             sendFailed?.Invoke();
             return;
         }
-        await PumpBothWaysAsync(client, upstream, traffic, responseTap, ct).ConfigureAwait(false);
-        responseTap?.Complete();
+        await PumpAndCompleteForwardAsync(client, upstream, traffic, responseTap, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -908,6 +886,12 @@ internal static class LocalHttpMp3Proxy
             sendFailed?.Invoke();
             return;
         }
+        await PumpAndCompleteForwardAsync(client, upstream, traffic, responseTap, ct).ConfigureAwait(false);
+    }
+
+    private static async Task PumpAndCompleteForwardAsync(
+        Socket client, Socket upstream, ConnectionTraffic traffic, ResponseTap? responseTap, CancellationToken ct)
+    {
         await PumpBothWaysAsync(client, upstream, traffic, responseTap, ct).ConfigureAwait(false);
         responseTap?.Complete();
     }
@@ -1429,12 +1413,165 @@ internal static class LocalHttpMp3Proxy
         }
     }
 
-    /// <summary>透传路径的通用响应观察器基类。</summary>
+    /// <summary>
+    /// 透传路径的通用响应观察器：缓存并解析 HTTP 响应头、识别定长/chunked 正文完成，
+    /// 以及完成/失败收尾；子类只需实现正文处理与成功/失败记录。
+    /// </summary>
     private abstract class ResponseTap
     {
-        public abstract bool IsFinished { get; }
-        public abstract void OnUpstreamData(ReadOnlySpan<byte> data);
-        public abstract void Complete();
+        private readonly MemoryStream _headBuffer = new();
+        private readonly ChunkedBodyDecoder _chunkedDecoder = new();
+        private bool _headerParsed;
+        private bool _finished;
+        private bool _chunked;
+        private long _contentLength = -1;
+        private long _bodyBytesObserved;
+        private int _statusCode;
+
+        public bool IsFinished => _finished;
+
+        protected long BodyBytesObserved => _bodyBytesObserved;
+        protected int StatusCode => _statusCode;
+
+        // 仅需状态码的观察器解析完响应头即结束，不读取正文
+        protected virtual bool FinishAfterHeader => false;
+
+        public void OnUpstreamData(ReadOnlySpan<byte> data)
+        {
+            if (_finished || data.Length == 0) return;
+            if (!_headerParsed)
+            {
+                _headBuffer.Write(data);
+                var buffer = _headBuffer.GetBuffer();
+                var length = (int)_headBuffer.Length;
+                var headerEnd = IndexOfHeaderEnd(buffer, length);
+                if (headerEnd < 0)
+                {
+                    if (length > MaxHeaderBytes) FinishFailure("response_header_too_large");
+                    return;
+                }
+                _headerParsed = true;
+                if (!TryParseResponseHead(buffer.AsSpan(0, headerEnd)))
+                {
+                    FinishFailure("invalid_response");
+                    return;
+                }
+                if (FinishAfterHeader || _statusCode is < 200 or >= 300)
+                {
+                    if (_statusCode is >= 200 and < 300) FinishSuccess();
+                    else FinishFailure("http_error");
+                    return;
+                }
+                if (!_chunked && _contentLength == 0)
+                {
+                    FinishSuccess();
+                    return;
+                }
+                var bodyStart = headerEnd + 4;
+                var bodyLength = length - bodyStart;
+                if (bodyLength > 0)
+                {
+                    HandleBody(buffer.AsSpan(bodyStart, bodyLength));
+                }
+                _headBuffer.SetLength(0);
+                return;
+            }
+            HandleBody(data);
+        }
+
+        public void Complete()
+        {
+            if (_finished) return;
+            if (_headerParsed && _statusCode is >= 200 and < 300)
+            {
+                FinishSuccess();
+            }
+            else
+            {
+                FinishFailure(_headerParsed ? "incomplete_response" : "invalid_response");
+            }
+        }
+
+        private bool TryParseResponseHead(ReadOnlySpan<byte> headerBytes)
+        {
+            var text = Encoding.Latin1.GetString(headerBytes);
+            var lines = text.Split("\r\n", StringSplitOptions.None);
+            if (lines.Length == 0) return false;
+            var statusParts = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+            if (statusParts.Length < 2 || !int.TryParse(statusParts[1], out _statusCode)) return false;
+            if (FinishAfterHeader || _statusCode is < 200 or >= 300) return true;
+
+            for (var i = 1; i < lines.Length; i++)
+            {
+                var line = lines[i];
+                if (line.Length == 0) break;
+                var colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                var name = line[..colon].Trim();
+                var value = line[(colon + 1)..].Trim();
+                if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (long.TryParse(value, out var contentLength) && contentLength >= 0)
+                    {
+                        _contentLength = contentLength;
+                    }
+                }
+                else if (name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)
+                         && value.Contains("chunked", StringComparison.OrdinalIgnoreCase))
+                {
+                    _chunked = true;
+                }
+                else
+                {
+                    OnResponseHeader(name, value);
+                }
+            }
+            return true;
+        }
+
+        private void HandleBody(ReadOnlySpan<byte> data)
+        {
+            if (_finished || data.Length == 0) return;
+            if (_chunked)
+            {
+                _chunkedDecoder.Feed(data, FeedDecodedBody);
+                if (_chunkedDecoder.IsComplete) FinishSuccess();
+            }
+            else
+            {
+                FeedDecodedBody(data);
+                if (_contentLength > 0 && _bodyBytesObserved >= _contentLength) FinishSuccess();
+            }
+        }
+
+        private void FeedDecodedBody(ReadOnlySpan<byte> data)
+        {
+            if (data.Length == 0) return;
+            _bodyBytesObserved += data.Length;
+            OnBodyChunk(data);
+        }
+
+        protected void FinishSuccess()
+        {
+            if (_finished) return;
+            _finished = true;
+            OnSuccess();
+        }
+
+        protected void FinishFailure(string? error = null)
+        {
+            if (_finished) return;
+            _finished = true;
+            OnFailure(error);
+        }
+
+        protected virtual void OnResponseHeader(string name, string value) { }
+
+        protected virtual void OnBodyChunk(ReadOnlySpan<byte> data) { }
+
+        protected abstract void OnSuccess();
+
+        protected abstract void OnFailure(string? error);
     }
 
     /// <summary>
@@ -1444,149 +1581,34 @@ internal static class LocalHttpMp3Proxy
     private sealed class SpeechResponseTap(LocalHttpMp3Proxy.TtsCallContext call, string format) : ResponseTap
     {
         private readonly string _format = string.IsNullOrWhiteSpace(format) ? MediaConverter.WavFormat : format;
-        private readonly MemoryStream _headBuffer = new();
-        private readonly ChunkedBodyDecoder _chunkedDecoder = new();
         private readonly WavDurationTap _wavTap = new();
-        private bool _headerParsed;
-        private bool _finished;
-        private bool _chunked;
-        private long _contentLength = -1;
-        private long _bodyBytesObserved;
-        private int _statusCode;
         private double _headerDurationSeconds;
 
-        public override bool IsFinished => _finished;
-
-        public override void OnUpstreamData(ReadOnlySpan<byte> data)
+        protected override void OnResponseHeader(string name, string value)
         {
-            if (_finished || data.Length == 0) return;
-            if (!_headerParsed)
+            if (name.Equals("X-AudioCPP-Audio-Duration-Ms", StringComparison.OrdinalIgnoreCase)
+                && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var durationMs)
+                && durationMs > 0)
             {
-                _headBuffer.Write(data);
-                var buffer = _headBuffer.GetBuffer();
-                var length = (int)_headBuffer.Length;
-                var headerEnd = IndexOfHeaderEnd(buffer, length);
-                if (headerEnd < 0)
-                {
-                    if (length > MaxHeaderBytes) FinishFailure("response_header_too_large");
-                    return;
-                }
-                _headerParsed = true;
-                if (!TryParseResponseHead(buffer.AsSpan(0, headerEnd)))
-                {
-                    FinishFailure("invalid_response");
-                    return;
-                }
-                if (_statusCode is < 200 or >= 300)
-                {
-                    FinishFailure("http_error");
-                    return;
-                }
-                if (!_chunked && _contentLength == 0)
-                {
-                    FinishSuccess();
-                    return;
-                }
-                var bodyStart = headerEnd + 4;
-                var bodyLength = length - bodyStart;
-                if (bodyLength > 0)
-                {
-                    HandleBody(buffer.AsSpan(bodyStart, bodyLength));
-                }
-                _headBuffer.SetLength(0);
-                return;
-            }
-            HandleBody(data);
-        }
-
-        public override void Complete()
-        {
-            if (_finished) return;
-            if (_headerParsed && _statusCode is >= 200 and < 300)
-            {
-                FinishSuccess();
-            }
-            else
-            {
-                FinishFailure(_headerParsed ? "incomplete_response" : "invalid_response");
+                _headerDurationSeconds = durationMs / 1000.0;
             }
         }
 
-        private bool TryParseResponseHead(ReadOnlySpan<byte> headerBytes)
+        protected override void OnBodyChunk(ReadOnlySpan<byte> data)
         {
-            var text = Encoding.Latin1.GetString(headerBytes);
-            var lines = text.Split("\r\n", StringSplitOptions.None);
-            if (lines.Length == 0) return false;
-            var statusParts = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
-            if (statusParts.Length < 2 || !int.TryParse(statusParts[1], out _statusCode)) return false;
-            if (_statusCode is < 200 or >= 300) return true;
-
-            for (var i = 1; i < lines.Length; i++)
-            {
-                var line = lines[i];
-                if (line.Length == 0) break;
-                var colon = line.IndexOf(':');
-                if (colon <= 0) continue;
-                var name = line[..colon].Trim();
-                var value = line[(colon + 1)..].Trim();
-                if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (long.TryParse(value, out var contentLength) && contentLength >= 0)
-                    {
-                        _contentLength = contentLength;
-                    }
-                }
-                else if (name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)
-                         && value.Contains("chunked", StringComparison.OrdinalIgnoreCase))
-                {
-                    _chunked = true;
-                }
-                else if (name.Equals("X-AudioCPP-Audio-Duration-Ms", StringComparison.OrdinalIgnoreCase)
-                         && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var durationMs)
-                         && durationMs > 0)
-                {
-                    _headerDurationSeconds = durationMs / 1000.0;
-                }
-            }
-            return true;
-        }
-
-        private void HandleBody(ReadOnlySpan<byte> data)
-        {
-            if (_finished || data.Length == 0) return;
-            if (_chunked)
-            {
-                _chunkedDecoder.Feed(data, FeedDecodedBody);
-                if (_chunkedDecoder.IsComplete) FinishSuccess();
-            }
-            else
-            {
-                FeedDecodedBody(data);
-                if (_contentLength > 0 && _bodyBytesObserved >= _contentLength) FinishSuccess();
-            }
-        }
-
-        private void FeedDecodedBody(ReadOnlySpan<byte> data)
-        {
-            if (data.Length == 0) return;
-            _bodyBytesObserved += data.Length;
             if (_format == MediaConverter.WavFormat) _wavTap.Feed(data);
         }
 
-        private void FinishSuccess()
+        protected override void OnSuccess()
         {
-            if (_finished) return;
-            _finished = true;
             var durationSeconds = _format == MediaConverter.WavFormat ? _wavTap.GetDurationSeconds() : 0;
             if (durationSeconds <= 0) durationSeconds = _headerDurationSeconds;
-            call.RecordSuccess(_format, durationSeconds, _bodyBytesObserved);
+            call.RecordSuccess(_format, durationSeconds, BodyBytesObserved);
         }
 
-        private void FinishFailure(string? error = null)
+        protected override void OnFailure(string? error)
         {
-            if (_finished) return;
-            _finished = true;
-            call.RecordFailure(error, _statusCode);
+            call.RecordFailure(error, StatusCode);
         }
     }
 
@@ -1595,135 +1617,18 @@ internal static class LocalHttpMp3Proxy
     /// </summary>
     private sealed class TranscriptionResponseTap(LocalHttpMp3Proxy.TranscriptionCallContext call) : ResponseTap
     {
-        private readonly MemoryStream _headBuffer = new();
-        private readonly ChunkedBodyDecoder _chunkedDecoder = new();
         private readonly MemoryStream _body = new();
-        private bool _headerParsed;
-        private bool _finished;
-        private bool _chunked;
-        private long _contentLength = -1;
-        private long _bodyBytesObserved;
-        private int _statusCode;
 
-        public override bool IsFinished => _finished;
-
-        public override void OnUpstreamData(ReadOnlySpan<byte> data)
+        protected override void OnBodyChunk(ReadOnlySpan<byte> data)
         {
-            if (_finished || data.Length == 0) return;
-            if (!_headerParsed)
-            {
-                _headBuffer.Write(data);
-                var buffer = _headBuffer.GetBuffer();
-                var length = (int)_headBuffer.Length;
-                var headerEnd = IndexOfHeaderEnd(buffer, length);
-                if (headerEnd < 0)
-                {
-                    if (length > MaxHeaderBytes) FinishFailure("response_header_too_large");
-                    return;
-                }
-                _headerParsed = true;
-                if (!TryParseResponseHead(buffer.AsSpan(0, headerEnd)))
-                {
-                    FinishFailure("invalid_response");
-                    return;
-                }
-                if (_statusCode is < 200 or >= 300)
-                {
-                    FinishFailure("http_error");
-                    return;
-                }
-                if (!_chunked && _contentLength == 0)
-                {
-                    FinishSuccess();
-                    return;
-                }
-                var bodyStart = headerEnd + 4;
-                var bodyLength = length - bodyStart;
-                if (bodyLength > 0)
-                {
-                    HandleBody(buffer.AsSpan(bodyStart, bodyLength));
-                }
-                _headBuffer.SetLength(0);
-                return;
-            }
-            HandleBody(data);
-        }
-
-        public override void Complete()
-        {
-            if (_finished) return;
-            if (_headerParsed && _statusCode is >= 200 and < 300)
-            {
-                FinishSuccess();
-            }
-            else
-            {
-                FinishFailure(_headerParsed ? "incomplete_response" : "invalid_response");
-            }
-        }
-
-        private bool TryParseResponseHead(ReadOnlySpan<byte> headerBytes)
-        {
-            var text = Encoding.Latin1.GetString(headerBytes);
-            var lines = text.Split("\r\n", StringSplitOptions.None);
-            if (lines.Length == 0) return false;
-            var statusParts = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
-            if (statusParts.Length < 2 || !int.TryParse(statusParts[1], out _statusCode)) return false;
-            if (_statusCode is < 200 or >= 300) return true;
-
-            for (var i = 1; i < lines.Length; i++)
-            {
-                var line = lines[i];
-                if (line.Length == 0) break;
-                var colon = line.IndexOf(':');
-                if (colon <= 0) continue;
-                var name = line[..colon].Trim();
-                var value = line[(colon + 1)..].Trim();
-                if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (long.TryParse(value, out var contentLength) && contentLength >= 0)
-                    {
-                        _contentLength = contentLength;
-                    }
-                }
-                else if (name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)
-                         && value.Contains("chunked", StringComparison.OrdinalIgnoreCase))
-                {
-                    _chunked = true;
-                }
-            }
-            return true;
-        }
-
-        private void HandleBody(ReadOnlySpan<byte> data)
-        {
-            if (_finished || data.Length == 0) return;
-            if (_chunked)
-            {
-                _chunkedDecoder.Feed(data, FeedDecodedBody);
-                if (_chunkedDecoder.IsComplete) FinishSuccess();
-            }
-            else
-            {
-                FeedDecodedBody(data);
-                if (_contentLength > 0 && _bodyBytesObserved >= _contentLength) FinishSuccess();
-            }
-        }
-
-        private void FeedDecodedBody(ReadOnlySpan<byte> data)
-        {
-            if (data.Length == 0) return;
-            _bodyBytesObserved += data.Length;
             if (_body.Length + data.Length <= MaxTranscriptionResponseBytes)
             {
                 _body.Write(data);
             }
         }
 
-        private void FinishSuccess()
+        protected override void OnSuccess()
         {
-            if (_finished) return;
-            _finished = true;
             long outputTokens = 0;
             long? usageInput = null;
             try
@@ -1754,11 +1659,9 @@ internal static class LocalHttpMp3Proxy
             call.RecordSuccess(outputTokens, usageInput);
         }
 
-        private void FinishFailure(string? error = null)
+        protected override void OnFailure(string? error)
         {
-            if (_finished) return;
-            _finished = true;
-            call.RecordFailure(error, _statusCode);
+            call.RecordFailure(error, StatusCode);
         }
     }
 
@@ -1767,46 +1670,16 @@ internal static class LocalHttpMp3Proxy
     /// </summary>
     private sealed class StatusResponseTap(OtherCallContext call) : ResponseTap
     {
-        private readonly MemoryStream _headBuffer = new();
-        private bool _finished;
+        protected override bool FinishAfterHeader => true;
 
-        public override bool IsFinished => _finished;
-
-        public override void OnUpstreamData(ReadOnlySpan<byte> data)
+        protected override void OnSuccess()
         {
-            if (_finished || data.Length == 0) return;
-            _headBuffer.Write(data);
-            var buffer = _headBuffer.GetBuffer();
-            var length = (int)_headBuffer.Length;
-            var headerEnd = IndexOfHeaderEnd(buffer, length);
-            if (headerEnd < 0)
-            {
-                if (length > MaxHeaderBytes)
-                {
-                    _finished = true;
-                    call.RecordResponse(0);
-                }
-                return;
-            }
-            _finished = true;
-            var statusCode = 0;
-            var text = Encoding.Latin1.GetString(buffer, 0, headerEnd);
-            var lineEnd = text.IndexOf("\r\n", StringComparison.Ordinal);
-            var statusLine = lineEnd >= 0 ? text[..lineEnd] : text;
-            var parts = statusLine.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 2)
-            {
-                _ = int.TryParse(parts[1], out statusCode);
-            }
-            call.RecordResponse(statusCode);
-            _headBuffer.SetLength(0);
+            call.RecordResponse(StatusCode);
         }
 
-        public override void Complete()
+        protected override void OnFailure(string? error)
         {
-            if (_finished) return;
-            _finished = true;
-            call.RecordResponse(0);
+            call.RecordResponse(StatusCode);
         }
     }
 

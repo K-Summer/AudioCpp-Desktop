@@ -17,7 +17,6 @@ public sealed class ServerManager : IDisposable
     // 复用版本字符串分隔符集合，避免每次探测版本时分配数组（CA1861/CA1870）
     private static readonly SearchValues<char> VersionSeparators = SearchValues.Create(" \t(");
     // 缓存缩进序列化选项，避免每次写入配置时重复创建 JsonSerializerOptions（CA1869）
-    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     // 后台常驻槽位控制器：轮询 /v1/models 并按 TTS/ASR 上限卸载多余模型
     private readonly ModelSlotManager _slotManager;
     private Process? _process;
@@ -755,6 +754,49 @@ public sealed class ServerManager : IDisposable
         return opts;
     }
 
+    private static Dictionary<string, object> BuildBackendConfig(
+        int port,
+        string backend,
+        int threads,
+        bool ui,
+        bool uiManagement,
+        int maxLoadedModels,
+        int? idleUnloadMs,
+        string voiceDirPosix,
+        List<Dictionary<string, object>> models)
+    {
+        var config = new Dictionary<string, object>
+        {
+            ["host"] = "127.0.0.1",
+            ["port"] = port,
+            ["backend"] = backend,
+            ["device"] = 0,
+            ["threads"] = Math.Max(1, threads),
+            ["lazy_load"] = true,
+            ["max_loaded_models"] = maxLoadedModels
+        };
+        if (idleUnloadMs is { } idle) config["idle_unload_ms"] = idle;
+        config["ui"] = ui;
+        config["ui_management"] = uiManagement;
+        config["voice_dir"] = voiceDirPosix;
+        config["models"] = models;
+        return config;
+    }
+
+    private static Dictionary<string, object> BuildModelEntry(
+        InstalledModelInfo model, Dictionary<string, object> requestOptions)
+    {
+        return new Dictionary<string, object>
+        {
+            ["id"] = model.Id,
+            ["family"] = model.Family,
+            ["path"] = Path.GetFullPath(model.FullPath).Replace('\\', '/'),
+            ["task"] = model.Task,
+            ["mode"] = string.IsNullOrWhiteSpace(model.Mode) ? "offline" : model.Mode,
+            ["default_request_options"] = requestOptions
+        };
+    }
+
     public static string WriteServerConfig(string modelsDir, string voiceDir, GuiSettings settings, List<InstalledModelInfo> models, int? listenPort = null)
     {
         var voiceDirPosix = Path.GetFullPath(voiceDir).Replace('\\', '/');
@@ -771,35 +813,26 @@ public sealed class ServerManager : IDisposable
         var needsSlotManagement = ttsLimit > 0 || asrLimit > 0;
 
         // 生成主站配置：audio.cpp 仅监听本机回环内部端口，公共端口由桌面端双栈 IPv4/IPv6 转发器负责
-        var configObj = new Dictionary<string, object>
-        {
-            ["host"] = "127.0.0.1",
-            ["port"] = listenPort ?? settings.Port,
-            ["backend"] = settings.Backend,
-            ["device"] = 0,
-            ["threads"] = Math.Max(1, settings.Threads),
-            ["lazy_load"] = true,
-            ["max_loaded_models"] = globalLimit,
-            ["idle_unload_ms"] = idleMinutes > 0 ? idleMinutes * 60_000 : 0,
-            ["ui"] = true,
-            ["ui_management"] = needsSlotManagement,
-            ["voice_dir"] = voiceDirPosix,
-            ["models"] = models.Select(m => new Dictionary<string, object>
-            {
-                ["id"] = m.Id,
-                ["family"] = m.Family,
-                ["path"] = Path.GetFullPath(m.FullPath).Replace('\\', '/'),
-                ["task"] = m.Task,
-                ["mode"] = string.IsNullOrWhiteSpace(m.Mode) ? "offline" : m.Mode,
-                ["default_request_options"] = BuildEffectiveRequestOptions(m, settings)
-            }).ToList()
-        };
+        var configObj = BuildBackendConfig(
+            listenPort ?? settings.Port,
+            settings.Backend,
+            settings.Threads,
+            ui: true,
+            uiManagement: needsSlotManagement,
+            maxLoadedModels: globalLimit,
+            idleUnloadMs: idleMinutes > 0 ? idleMinutes * 60_000 : 0,
+            voiceDirPosix,
+            models.Select(m => BuildModelEntry(m, BuildEffectiveRequestOptions(m, settings))).ToList());
 
-        var json = JsonSerializer.Serialize(configObj, IndentedJsonOptions);
         // 配置写入桌面端独立目录，保持与运行根目录解耦
         var configPath = Path.Combine(ResolveRuntimeConfigDir(), "server.json");
-        File.WriteAllText(configPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        WriteConfigJson(configPath, configObj);
         return configPath;
+    }
+
+    private static void WriteConfigJson(string path, object configObj)
+    {
+        JsonFileStorage.WriteText(path, JsonSerializer.Serialize(configObj, JsonFileStorage.Indented));
     }
 
     public static bool IsTcpPortInUse(int port)
@@ -1356,35 +1389,22 @@ public sealed class ServerManager : IDisposable
         var voiceDirPosix = Path.GetFullPath(voiceDir).Replace('\\', '/');
         Directory.CreateDirectory(voiceDir);
 
-        var configObj = new Dictionary<string, object>
-        {
-            ["host"] = "127.0.0.1",
-            ["port"] = port,
-            ["backend"] = settings.Backend,
-            ["device"] = 0,
-            ["threads"] = Math.Max(1, settings.Threads),
-            ["lazy_load"] = true,
-            ["max_loaded_models"] = 1,
-            ["ui"] = false,
-            ["ui_management"] = false,
-            ["voice_dir"] = voiceDirPosix,
-            ["models"] = new List<Dictionary<string, object>>
+        var configObj = BuildBackendConfig(
+            port,
+            settings.Backend,
+            settings.Threads,
+            ui: false,
+            uiManagement: false,
+            maxLoadedModels: 1,
+            idleUnloadMs: null,
+            voiceDirPosix,
+            new List<Dictionary<string, object>>
             {
-                new()
-                {
-                    ["id"] = asrModel.Id,
-                    ["family"] = asrModel.Family,
-                    ["path"] = Path.GetFullPath(asrModel.FullPath).Replace('\\', '/'),
-                    ["task"] = asrModel.Task,
-                    ["mode"] = string.IsNullOrWhiteSpace(asrModel.Mode) ? "offline" : asrModel.Mode,
-                    ["default_request_options"] = asrModel.DefaultRequestOptions
-                }
-            }
-        };
+                BuildModelEntry(asrModel, asrModel.DefaultRequestOptions)
+            });
 
         var configPath = Path.Combine(Path.GetTempPath(), $"audiocpp_asr_tmp_{Guid.NewGuid():N}.json");
-        var json = JsonSerializer.Serialize(configObj, IndentedJsonOptions);
-        File.WriteAllText(configPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        WriteConfigJson(configPath, configObj);
 
         var binDir = Path.GetDirectoryName(exePath) ?? runtimeRoot;
         var psi = new ProcessStartInfo

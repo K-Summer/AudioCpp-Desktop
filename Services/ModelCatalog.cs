@@ -13,7 +13,6 @@ public static class ModelCatalog
     public const string ModelScopeMirrorBase = "https://www.modelscope.cn/models/HereIsMark/audio.cpp-gguf/resolve/master";
     public const string HuggingFaceBase = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main";
     public const string HfMirrorBase = "https://hf-mirror.com";
-    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
 
     // 内置精选模型的语言与参考能力元数据（与上游 spec 保持一致），用于语言/参考类型筛选
     private static readonly string[] LangM5 = ["zh", "yue", "zh-sichuan", "en", "de", "fr", "ja", "ko"];
@@ -536,7 +535,7 @@ public static class ModelCatalog
                 ["primary"] = entry.PrimaryRelativePath.Replace('\\', '/'),
                 ["files"] = entry.PackageFiles
             };
-            var json = JsonSerializer.Serialize(manifest, IndentedJsonOptions);
+            var json = JsonSerializer.Serialize(manifest, JsonFileStorage.Indented);
             File.WriteAllText(Path.Combine(targetDir, ManifestFileName), json);
         }
         catch
