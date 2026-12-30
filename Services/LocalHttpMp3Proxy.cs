@@ -99,13 +99,18 @@ internal static class LocalHttpMp3Proxy
         if (IsTranscriptionRequest(request))
         {
             await HandleTranscriptionRequestAsync(
-                client, upstream, headerData, headerEnd, request, log, modelStats, traffic, connectionSw, ct).ConfigureAwait(false);
+                client, upstream, headerData, headerEnd, request, log, usage, deviceIp, modelStats, traffic, connectionSw, ct).ConfigureAwait(false);
             return;
         }
 
         if (!IsSpeechRequest(request))
         {
-            await ForwardRawAsync(client, upstream, headerData, traffic, null, null, ct).ConfigureAwait(false);
+            var otherCall = usage is not null && !string.IsNullOrWhiteSpace(deviceIp)
+                ? new OtherCallContext(usage, deviceIp, NormalizeEndpointPath(request.Target), connectionSw)
+                : null;
+            var otherTap = otherCall is null ? null : new StatusResponseTap(otherCall);
+            Action? otherSendFailed = otherCall is null ? null : otherCall.RecordSendFailed;
+            await ForwardRawAsync(client, upstream, headerData, traffic, otherTap, otherSendFailed, ct).ConfigureAwait(false);
             return;
         }
 
@@ -119,7 +124,7 @@ internal static class LocalHttpMp3Proxy
         {
             await WriteOpenAiErrorAsync(
                 client, statusCode, errorType, code, param, message, traffic, ct).ConfigureAwait(false);
-            call?.RecordFailure();
+            call?.RecordFailure(code, statusCode);
         }
 
         // 仅处理非流式语音合成请求；请求体必须有明确的 Content-Length
@@ -153,7 +158,7 @@ internal static class LocalHttpMp3Proxy
         }
         catch
         {
-            call?.RecordFailure();
+            call?.RecordFailure("request_body_read_failed");
             return;
         }
 
@@ -195,7 +200,7 @@ internal static class LocalHttpMp3Proxy
         if (json is null || format != MediaConverter.Mp3Format)
         {
             var responseTap = call is not null ? new SpeechResponseTap(call, format) : null;
-            Action? sendFailed = call is null ? null : call.RecordFailure;
+            Action? sendFailed = call is null ? null : () => call.RecordFailure("upstream_send_failed");
             // 透传时统一改写为 Connection: close，避免后端与客户端 keep-alive 导致连接长期挂起、流量统计延迟写入
             var outgoingHead = BuildUpstreamRequestHead(headerData, headerEnd, body.Length);
             await ForwardRawRequestAsync(
@@ -248,7 +253,7 @@ internal static class LocalHttpMp3Proxy
             await WriteResponseAsync(
                 client, upstreamResponse.StatusCode, upstreamResponse.Reason,
                 upstreamResponse.Headers, upstreamResponse.Body, contentType, null, traffic, ct).ConfigureAwait(false);
-            call?.RecordFailure();
+            call?.RecordFailure("upstream_error", upstreamResponse.StatusCode);
             return;
         }
 
@@ -308,30 +313,34 @@ internal static class LocalHttpMp3Proxy
         await WriteResponseAsync(
             client, 200, "OK", upstreamResponse.Headers, mp3Bytes,
             MediaConverter.Mp3MimeType, [("X-Audio-Format", MediaConverter.Mp3Format)], traffic, ct).ConfigureAwait(false);
-        call?.RecordSuccess(MediaConverter.Mp3Format, mp3DurationSeconds);
+        call?.RecordSuccess(MediaConverter.Mp3Format, mp3DurationSeconds, mp3Bytes.Length);
     }
 
     private static bool IsSpeechRequest(ParsedRequest request)
     {
         if (!string.Equals(request.Method, "POST", StringComparison.OrdinalIgnoreCase)) return false;
-        var target = request.Target;
-        var query = target.IndexOf('?');
-        var path = query >= 0 ? target[..query] : target;
+        var path = NormalizeEndpointPath(request.Target);
         return string.Equals(path, "/v1/audio/speech", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsTranscriptionRequest(ParsedRequest request)
     {
         if (!string.Equals(request.Method, "POST", StringComparison.OrdinalIgnoreCase)) return false;
-        var target = request.Target;
+        var path = NormalizeEndpointPath(request.Target);
+        return string.Equals(path, "/v1/audio/transcriptions", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeEndpointPath(string? target)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return "/";
         var query = target.IndexOf('?');
         var path = query >= 0 ? target[..query] : target;
-        return string.Equals(path, "/v1/audio/transcriptions", StringComparison.OrdinalIgnoreCase);
+        return string.IsNullOrWhiteSpace(path) ? "/" : path;
     }
 
     /// <summary>
     /// 处理 POST /v1/audio/transcriptions：解析 multipart 请求体中的模型名与音频时长用于统计，
-    /// 随后将请求原样转发，并通过响应观察器读取 JSON text 与状态码记录模型调用。
+    /// 随后将请求原样转发，并通过响应观察器读取 JSON text 与状态码记录模型调用与设备调用历史。
     /// </summary>
     private static async Task HandleTranscriptionRequestAsync(
         Socket client,
@@ -340,24 +349,27 @@ internal static class LocalHttpMp3Proxy
         int headerEnd,
         ParsedRequest request,
         Action<string>? log,
+        DeviceUsageService? usage,
+        string? deviceIp,
         ModelCallStatsService? modelStats,
         ConnectionTraffic traffic,
         Stopwatch connectionSw,
         CancellationToken ct)
     {
-        if (modelStats is null)
+        var canRecordDeviceCall = usage is not null && !string.IsNullOrWhiteSpace(deviceIp);
+        if (modelStats is null && !canRecordDeviceCall)
         {
             await ForwardRawAsync(client, upstream, headerData, traffic, null, null, ct).ConfigureAwait(false);
             return;
         }
 
-        var call = new TranscriptionCallContext(modelStats, connectionSw);
+        var call = new TranscriptionCallContext(usage, modelStats, deviceIp, connectionSw);
 
         async Task WriteErrorAsync(int statusCode, string errorType, string code, string message)
         {
             await WriteOpenAiErrorAsync(
                 client, statusCode, errorType, code, null, message, traffic, ct).ConfigureAwait(false);
-            call.RecordFailure();
+            call.RecordFailure(code, statusCode);
         }
 
         if (!request.Chunked && (request.ContentLength < 0 || request.ContentLength > MaxTranscriptionBodyBytes))
@@ -398,7 +410,7 @@ internal static class LocalHttpMp3Proxy
             }
             else
             {
-                call.RecordFailure();
+                call.RecordFailure("request_body_read_failed");
             }
             return;
         }
@@ -416,14 +428,16 @@ internal static class LocalHttpMp3Proxy
         }
 
         long inputTokens = 0;
-        if (audioFile is not null && WavDurationInspector.TryGetDurationSeconds(audioFile, out var audioSeconds))
+        double audioSeconds = 0;
+        if (audioFile is not null && WavDurationInspector.TryGetDurationSeconds(audioFile, out var parsedSeconds))
         {
-            inputTokens = ModelCallTokenEstimator.EstimateAudioTokens(audioSeconds);
+            audioSeconds = parsedSeconds;
+            inputTokens = ModelCallTokenEstimator.EstimateAudioTokens(parsedSeconds);
         }
-        call.Configure(model, inputTokens);
+        call.Configure(model, inputTokens, audioSeconds);
 
         var responseTap = new TranscriptionResponseTap(call);
-        Action sendFailed = call.RecordFailure;
+        Action sendFailed = () => call.RecordFailure("upstream_send_failed");
 
         var rebuiltHead = BuildUpstreamRequestHead(headerData, headerEnd, body.Length);
         await ForwardRawRequestAsync(
@@ -1297,14 +1311,14 @@ internal static class LocalHttpMp3Proxy
             _inputTokens = Math.Max(0, inputTokens);
         }
 
-        public void RecordSuccess(string? format = null, double audioSeconds = 0)
+        public void RecordSuccess(string? format = null, double audioSeconds = 0, long fileSizeBytes = 0)
         {
             if (Interlocked.Exchange(ref _completed, 1) != 0) return;
             var finalFormat = string.IsNullOrWhiteSpace(format) ? _format : format;
             var elapsedMs = stopwatch.Elapsed.TotalMilliseconds;
             if (usage is not null && !string.IsNullOrWhiteSpace(deviceIp))
             {
-                usage.RecordTtsSuccess(deviceIp, finalFormat, audioSeconds, elapsedMs);
+                usage.RecordTtsSuccess(deviceIp, finalFormat, audioSeconds, elapsedMs, _model, fileSizeBytes);
             }
             modelStats?.Add(
                 _model,
@@ -1315,13 +1329,13 @@ internal static class LocalHttpMp3Proxy
                 success: true);
         }
 
-        public void RecordFailure()
+        public void RecordFailure(string? error = null, int statusCode = 0)
         {
             if (Interlocked.Exchange(ref _completed, 2) != 0) return;
             var elapsedMs = stopwatch.Elapsed.TotalMilliseconds;
             if (usage is not null && !string.IsNullOrWhiteSpace(deviceIp))
             {
-                usage.RecordTtsFailure(deviceIp);
+                usage.RecordTtsFailure(deviceIp, error, statusCode, _model, _format, elapsedMs);
             }
             modelStats?.Add(
                 _model,
@@ -1335,44 +1349,83 @@ internal static class LocalHttpMp3Proxy
 
     /// <summary>
     /// 单次 ASR 调用的统计上下文：成功时允许以响应 usage 覆盖估算的输入 token。
+    /// 同时写入设备调用历史与模型调用统计。
     /// </summary>
-    private sealed class TranscriptionCallContext(ModelCallStatsService modelStats, Stopwatch stopwatch)
+    private sealed class TranscriptionCallContext(
+        DeviceUsageService? usage, ModelCallStatsService? modelStats, string? deviceIp, Stopwatch stopwatch)
     {
         private volatile string? _model;
         private long _inputTokens;
+        private double _audioSeconds;
         private int _completed;
 
-        public void Configure(string? model, long inputTokens)
+        public void Configure(string? model, long inputTokens, double audioSeconds = 0)
         {
             _model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
             _inputTokens = Math.Max(0, inputTokens);
+            _audioSeconds = double.IsFinite(audioSeconds) && audioSeconds > 0 ? audioSeconds : 0;
         }
 
         public void RecordSuccess(long outputTokens, long? inputTokensOverride = null)
         {
             if (Interlocked.Exchange(ref _completed, 1) != 0) return;
+            var elapsedMs = stopwatch.Elapsed.TotalMilliseconds;
+            if (usage is not null && !string.IsNullOrWhiteSpace(deviceIp))
+            {
+                usage.RecordTranscriptionSuccess(deviceIp, _audioSeconds, elapsedMs, _model);
+            }
             var finalInput = inputTokensOverride.HasValue && inputTokensOverride.Value > 0
                 ? inputTokensOverride.Value
                 : _inputTokens;
-            modelStats.Add(
+            modelStats?.Add(
                 _model,
                 ModelCallStatsService.EndpointTranscription,
                 finalInput,
                 Math.Max(0, outputTokens),
-                stopwatch.Elapsed.TotalMilliseconds,
+                elapsedMs,
                 success: true);
         }
 
-        public void RecordFailure()
+        public void RecordFailure(string? error = null, int statusCode = 0)
         {
             if (Interlocked.Exchange(ref _completed, 2) != 0) return;
-            modelStats.Add(
+            var elapsedMs = stopwatch.Elapsed.TotalMilliseconds;
+            if (usage is not null && !string.IsNullOrWhiteSpace(deviceIp))
+            {
+                usage.RecordTranscriptionFailure(deviceIp, error, statusCode, _model, elapsedMs);
+            }
+            modelStats?.Add(
                 _model,
                 ModelCallStatsService.EndpointTranscription,
                 _inputTokens,
                 0,
-                stopwatch.Elapsed.TotalMilliseconds,
+                elapsedMs,
                 success: false);
+        }
+    }
+
+    /// <summary>
+    /// 其他 HTTP 请求的调用记录上下文：根据响应状态码记录成功/失败与耗时。
+    /// </summary>
+    private sealed class OtherCallContext(
+        DeviceUsageService usage, string deviceIp, string endpoint, Stopwatch stopwatch)
+    {
+        private int _completed;
+
+        public void RecordSendFailed()
+        {
+            if (Interlocked.Exchange(ref _completed, 2) != 0) return;
+            usage.RecordOtherCall(deviceIp, endpoint, success: false, statusCode: 0,
+                stopwatch.Elapsed.TotalMilliseconds, "upstream_send_failed");
+        }
+
+        public void RecordResponse(int statusCode)
+        {
+            if (Interlocked.Exchange(ref _completed, 1) != 0) return;
+            var success = statusCode is >= 200 and < 300;
+            usage.RecordOtherCall(
+                deviceIp, endpoint, success, statusCode, stopwatch.Elapsed.TotalMilliseconds,
+                success ? null : statusCode > 0 ? "http_error" : "incomplete_response");
         }
     }
 
@@ -1415,18 +1468,18 @@ internal static class LocalHttpMp3Proxy
                 var headerEnd = IndexOfHeaderEnd(buffer, length);
                 if (headerEnd < 0)
                 {
-                    if (length > MaxHeaderBytes) FinishFailure();
+                    if (length > MaxHeaderBytes) FinishFailure("response_header_too_large");
                     return;
                 }
                 _headerParsed = true;
                 if (!TryParseResponseHead(buffer.AsSpan(0, headerEnd)))
                 {
-                    FinishFailure();
+                    FinishFailure("invalid_response");
                     return;
                 }
                 if (_statusCode is < 200 or >= 300)
                 {
-                    FinishFailure();
+                    FinishFailure("http_error");
                     return;
                 }
                 if (!_chunked && _contentLength == 0)
@@ -1455,7 +1508,7 @@ internal static class LocalHttpMp3Proxy
             }
             else
             {
-                FinishFailure();
+                FinishFailure(_headerParsed ? "incomplete_response" : "invalid_response");
             }
         }
 
@@ -1526,14 +1579,14 @@ internal static class LocalHttpMp3Proxy
             _finished = true;
             var durationSeconds = _format == MediaConverter.WavFormat ? _wavTap.GetDurationSeconds() : 0;
             if (durationSeconds <= 0) durationSeconds = _headerDurationSeconds;
-            call.RecordSuccess(_format, durationSeconds);
+            call.RecordSuccess(_format, durationSeconds, _bodyBytesObserved);
         }
 
-        private void FinishFailure()
+        private void FinishFailure(string? error = null)
         {
             if (_finished) return;
             _finished = true;
-            call.RecordFailure();
+            call.RecordFailure(error, _statusCode);
         }
     }
 
@@ -1565,18 +1618,18 @@ internal static class LocalHttpMp3Proxy
                 var headerEnd = IndexOfHeaderEnd(buffer, length);
                 if (headerEnd < 0)
                 {
-                    if (length > MaxHeaderBytes) FinishFailure();
+                    if (length > MaxHeaderBytes) FinishFailure("response_header_too_large");
                     return;
                 }
                 _headerParsed = true;
                 if (!TryParseResponseHead(buffer.AsSpan(0, headerEnd)))
                 {
-                    FinishFailure();
+                    FinishFailure("invalid_response");
                     return;
                 }
                 if (_statusCode is < 200 or >= 300)
                 {
-                    FinishFailure();
+                    FinishFailure("http_error");
                     return;
                 }
                 if (!_chunked && _contentLength == 0)
@@ -1605,7 +1658,7 @@ internal static class LocalHttpMp3Proxy
             }
             else
             {
-                FinishFailure();
+                FinishFailure(_headerParsed ? "incomplete_response" : "invalid_response");
             }
         }
 
@@ -1701,11 +1754,59 @@ internal static class LocalHttpMp3Proxy
             call.RecordSuccess(outputTokens, usageInput);
         }
 
-        private void FinishFailure()
+        private void FinishFailure(string? error = null)
         {
             if (_finished) return;
             _finished = true;
-            call.RecordFailure();
+            call.RecordFailure(error, _statusCode);
+        }
+    }
+
+    /// <summary>
+    /// 其他请求透传路径的响应观察器：仅解析上游响应状态行，记录调用结果与状态码。
+    /// </summary>
+    private sealed class StatusResponseTap(OtherCallContext call) : ResponseTap
+    {
+        private readonly MemoryStream _headBuffer = new();
+        private bool _finished;
+
+        public override bool IsFinished => _finished;
+
+        public override void OnUpstreamData(ReadOnlySpan<byte> data)
+        {
+            if (_finished || data.Length == 0) return;
+            _headBuffer.Write(data);
+            var buffer = _headBuffer.GetBuffer();
+            var length = (int)_headBuffer.Length;
+            var headerEnd = IndexOfHeaderEnd(buffer, length);
+            if (headerEnd < 0)
+            {
+                if (length > MaxHeaderBytes)
+                {
+                    _finished = true;
+                    call.RecordResponse(0);
+                }
+                return;
+            }
+            _finished = true;
+            var statusCode = 0;
+            var text = Encoding.Latin1.GetString(buffer, 0, headerEnd);
+            var lineEnd = text.IndexOf("\r\n", StringComparison.Ordinal);
+            var statusLine = lineEnd >= 0 ? text[..lineEnd] : text;
+            var parts = statusLine.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+            {
+                _ = int.TryParse(parts[1], out statusCode);
+            }
+            call.RecordResponse(statusCode);
+            _headBuffer.SetLength(0);
+        }
+
+        public override void Complete()
+        {
+            if (_finished) return;
+            _finished = true;
+            call.RecordResponse(0);
         }
     }
 

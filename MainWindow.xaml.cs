@@ -45,6 +45,15 @@ public partial class MainWindow : Window
     };
     private string? _selectedDeviceId;
 
+    // 选中设备的调用历史：按分页从服务查询并支持最新/最早排序与加载更多
+    private const int DeviceCallPageSize = DeviceUsageService.DefaultCallPageSize;
+    private readonly ObservableCollection<DeviceCallRow> _selectedDeviceCallRows = [];
+    private string? _deviceCallHistoryDeviceId;
+    private int _deviceCallLoadedCount;
+    private int _deviceCallTotal;
+    private bool _deviceCallHasMore;
+    private bool _deviceCallSortDescending = true;
+
     // 模型调用统计面板：事件推送约 250 ms 节流刷新 + 每 5 秒重算时间范围（让超出范围的历史调用自动移出）
     private readonly ObservableCollection<ModelSummaryRow> _modelSummaryRows = [];
     private readonly ObservableCollection<ModelCallRow> _modelCallRows = [];
@@ -153,6 +162,7 @@ public partial class MainWindow : Window
         VoicesGrid.ItemsSource = _voices;
         DevicesGrid.ItemsSource = _deviceUsageRows;
         DailyUsageGrid.ItemsSource = _dailyUsageRows;
+        DevHistoryGrid.ItemsSource = _selectedDeviceCallRows;
         ModelSummaryGrid.ItemsSource = _modelSummaryRows;
         ModelCallsGrid.ItemsSource = _modelCallRows;
         ModelBarsList.ItemsSource = _modelSummaryRows;
@@ -483,6 +493,20 @@ public partial class MainWindow : Window
         LblDevDetailGen.Text = L10n.Get("devices.detail.gen");
         LblDevDetailRecv.Text = L10n.Get("devices.detail.recv");
         LblDevDetailSent.Text = L10n.Get("devices.detail.sent");
+        LblDevHistoryTitle.Text = L10n.Get("devices.history.title");
+        LblDevHistorySort.Text = L10n.Get("devices.history.sort_label");
+        CbiDevHistoryDesc.Content = L10n.Get("devices.history.sort_desc");
+        CbiDevHistoryAsc.Content = L10n.Get("devices.history.sort_asc");
+        TxtDevHistoryEmpty.Text = L10n.Get("devices.history.empty");
+        BtnDevHistoryMore.Content = L10n.Get("devices.history.load_more");
+        ColDevHistoryTime.Header = L10n.Get("devices.history.col_time");
+        ColDevHistoryType.Header = L10n.Get("devices.history.col_type");
+        ColDevHistoryEndpoint.Header = L10n.Get("devices.history.col_endpoint");
+        ColDevHistoryResult.Header = L10n.Get("devices.history.col_result");
+        ColDevHistoryLatency.Header = L10n.Get("devices.history.col_latency");
+        ColDevHistoryAudio.Header = L10n.Get("devices.history.col_audio");
+        ColDevHistoryFileSize.Header = L10n.Get("devices.history.col_file_size");
+        ColDevHistoryDetail.Header = L10n.Get("devices.history.col_detail");
         LblDailyTitle.Text = L10n.Get("devices.daily.title");
         TxtDailyHint.Text = L10n.Get("devices.daily.hint");
         ColDailyDate.Header = L10n.Get("devices.daily.col_date");
@@ -777,6 +801,7 @@ public partial class MainWindow : Window
         CaptureGridContext(ModelGridAsr);
         CaptureGridContext(VoicesGrid);
         CaptureGridContext(DevicesGrid);
+        CaptureGridContext(DevHistoryGrid);
         CaptureGridContext(ModelSummaryGrid);
         CaptureGridContext(ModelCallsGrid);
         _lightweightVoicesSelection = VoicesGrid.SelectedIndex;
@@ -789,6 +814,12 @@ public partial class MainWindow : Window
         VoicesGrid.ItemsSource = null;
         DevicesGrid.ItemsSource = null;
         DailyUsageGrid.ItemsSource = null;
+        DevHistoryGrid.ItemsSource = null;
+        _selectedDeviceCallRows.Clear();
+        _deviceCallHistoryDeviceId = null;
+        _deviceCallLoadedCount = 0;
+        _deviceCallTotal = 0;
+        _deviceCallHasMore = false;
         ModelSummaryGrid.ItemsSource = null;
         ModelCallsGrid.ItemsSource = null;
         ModelBarsList.ItemsSource = null;
@@ -813,6 +844,7 @@ public partial class MainWindow : Window
         VoicesGrid.ItemsSource = _voices;
         DevicesGrid.ItemsSource = _deviceUsageRows;
         DailyUsageGrid.ItemsSource = _dailyUsageRows;
+        DevHistoryGrid.ItemsSource = _selectedDeviceCallRows;
         ModelSummaryGrid.ItemsSource = _modelSummaryRows;
         ModelCallsGrid.ItemsSource = _modelCallRows;
         ModelBarsList.ItemsSource = _modelSummaryRows;
@@ -856,6 +888,7 @@ public partial class MainWindow : Window
             MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;
         _selectedDeviceId = null;
+        DevicesGrid.SelectedItem = null;
         _server.DeviceUsage.Reset();
         RefreshDeviceUsage();
     }
@@ -1012,12 +1045,126 @@ public partial class MainWindow : Window
             PnlDevDetail.Visibility = Visibility.Collapsed;
             TxtDevDetailEmpty.Visibility = Visibility.Visible;
             UpdateShareBar(0, 0, 0);
+            ReloadDeviceCallHistory(null, resetLoadedCount: true);
             return;
         }
         PnlDevDetail.DataContext = row;
         PnlDevDetail.Visibility = Visibility.Visible;
         TxtDevDetailEmpty.Visibility = Visibility.Collapsed;
         UpdateShareBar(row.WavShare, row.Mp3Share, 1 - row.WavShare - row.Mp3Share);
+        ReloadDeviceCallHistory(row.DeviceId, resetLoadedCount: false);
+    }
+
+    // 加载选中设备的调用历史：切换设备或切换排序时先清空旧记录，避免残留上一设备的数据
+    private void ReloadDeviceCallHistory(string? deviceId, bool resetLoadedCount)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+        {
+            _deviceCallHistoryDeviceId = null;
+            _selectedDeviceCallRows.Clear();
+            _deviceCallLoadedCount = 0;
+            _deviceCallTotal = 0;
+            _deviceCallHasMore = false;
+            UpdateDeviceCallHistoryUi();
+            return;
+        }
+        if (resetLoadedCount
+            || !string.Equals(_deviceCallHistoryDeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+        {
+            _deviceCallHistoryDeviceId = deviceId;
+            _selectedDeviceCallRows.Clear();
+            _deviceCallLoadedCount = 0;
+            _deviceCallTotal = 0;
+            _deviceCallHasMore = false;
+        }
+        if (_lightweight || _isShuttingDown)
+        {
+            UpdateDeviceCallHistoryUi();
+            return;
+        }
+
+        // 以已加载条数为窗口重新查询首页范围内的记录，既保留“加载更多”的进度又能实时看到新调用
+        var limit = Math.Max(DeviceCallPageSize, _deviceCallLoadedCount);
+        var page = _server.DeviceUsage.QueryDeviceCalls(deviceId, 0, limit, _deviceCallSortDescending);
+        _deviceCallLoadedCount = page.Items.Count;
+        _deviceCallTotal = page.Total;
+        _deviceCallHasMore = page.HasMore;
+        SyncDeviceCallRows(page.Items);
+        UpdateDeviceCallHistoryUi();
+    }
+
+    private void SyncDeviceCallRows(IReadOnlyList<DeviceCallRecord> records)
+    {
+        var existing = new Dictionary<long, DeviceCallRow>();
+        foreach (var row in _selectedDeviceCallRows)
+        {
+            existing[row.Id] = row;
+        }
+
+        var incoming = new HashSet<long>();
+        var desired = new List<DeviceCallRow>(records.Count);
+        foreach (var record in records)
+        {
+            incoming.Add(record.Id);
+            if (existing.TryGetValue(record.Id, out var row))
+            {
+                row.Update(record);
+                desired.Add(row);
+            }
+            else
+            {
+                desired.Add(new DeviceCallRow(record));
+            }
+        }
+
+        for (var i = _selectedDeviceCallRows.Count - 1; i >= 0; i--)
+        {
+            if (!incoming.Contains(_selectedDeviceCallRows[i].Id))
+            {
+                _selectedDeviceCallRows.RemoveAt(i);
+            }
+        }
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var target = desired[i];
+            if (i < _selectedDeviceCallRows.Count && ReferenceEquals(_selectedDeviceCallRows[i], target)) continue;
+            var currentIndex = _selectedDeviceCallRows.IndexOf(target);
+            if (currentIndex >= 0) _selectedDeviceCallRows.Move(currentIndex, i);
+            else _selectedDeviceCallRows.Insert(i, target);
+        }
+    }
+
+    private void UpdateDeviceCallHistoryUi()
+    {
+        var hasDevice = !string.IsNullOrWhiteSpace(_deviceCallHistoryDeviceId);
+        var isEmpty = !hasDevice || _deviceCallTotal == 0;
+        TxtDevHistoryEmpty.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        DevHistoryGrid.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
+        TxtDevHistoryPager.Visibility = hasDevice ? Visibility.Visible : Visibility.Collapsed;
+        BtnDevHistoryMore.Visibility = hasDevice ? Visibility.Visible : Visibility.Collapsed;
+        TxtDevHistoryEmpty.Text = L10n.Get("devices.history.empty");
+        TxtDevHistoryPager.Text = L10n.Format("devices.history.pager",
+            DeviceUsageFormat.Count(_deviceCallLoadedCount), DeviceUsageFormat.Count(_deviceCallTotal));
+        BtnDevHistoryMore.Content = L10n.Get("devices.history.load_more");
+        BtnDevHistoryMore.IsEnabled = _deviceCallHasMore;
+    }
+
+    private void DevHistorySort_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing) return;
+        if (CmbDevHistorySort.SelectedItem is ComboBoxItem { Tag: string tag } && !string.IsNullOrWhiteSpace(tag))
+        {
+            _deviceCallSortDescending = !string.Equals(tag, "asc", StringComparison.OrdinalIgnoreCase);
+        }
+        ReloadDeviceCallHistory(_selectedDeviceId, resetLoadedCount: true);
+    }
+
+    private void DevHistoryLoadMore_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lightweight || _isShuttingDown) return;
+        if (string.IsNullOrWhiteSpace(_deviceCallHistoryDeviceId) || !_deviceCallHasMore) return;
+        _deviceCallLoadedCount += DeviceCallPageSize;
+        ReloadDeviceCallHistory(_deviceCallHistoryDeviceId, resetLoadedCount: false);
     }
 
     private void UpdateShareBar(double wavShare, double mp3Share, double otherShare)

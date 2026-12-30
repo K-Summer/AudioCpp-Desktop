@@ -1021,6 +1021,64 @@
                                                 </StackPanel>
                                             </Border>
                                         </UniformGrid>
+                                        <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,8,0,0">
+                                            <StackPanel>
+                                                <DockPanel LastChildFill="False" Margin="0,0,0,6">
+                                                    <TextBlock x:Name="LblDevHistoryTitle" DockPanel.Dock="Left" Style="{StaticResource SectionTitle}" FontSize="12.5" Text="调用记录" VerticalAlignment="Center"/>
+                                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="LblDevHistorySort" Style="{StaticResource HintText}" VerticalAlignment="Center" Margin="0,0,4,0" Text="排序："/>
+                                                        <ComboBox x:Name="CmbDevHistorySort" Style="{StaticResource InputComboBox}" Width="112"
+                                                                  SelectionChanged="DevHistorySort_SelectionChanged">
+                                                            <ComboBoxItem x:Name="CbiDevHistoryDesc" Content="最新在前" Tag="desc" IsSelected="True"/>
+                                                            <ComboBoxItem x:Name="CbiDevHistoryAsc" Content="最早在前" Tag="asc"/>
+                                                        </ComboBox>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                                <TextBlock x:Name="TxtDevHistoryEmpty" Style="{StaticResource HintText}" Margin="0,2,0,4"
+                                                           TextWrapping="Wrap" Text="该设备暂无调用记录。"/>
+                                                <DataGrid x:Name="DevHistoryGrid" Height="168"
+                                                          AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                                          ScrollViewer.PanningMode="Both"
+                                                          IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                                          EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                                                          RowHeight="26" AlternatingRowBackground="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}"
+                                                          SelectionMode="Single" SelectionUnit="FullRow"
+                                                          ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                                    <DataGrid.Columns>
+                                                        <DataGridTextColumn x:Name="ColDevHistoryTime" Header="调用时间" Binding="{Binding TimeText}" Width="132"/>
+                                                        <DataGridTextColumn x:Name="ColDevHistoryType" Header="调用类型" Binding="{Binding TypeText}" Width="112"/>
+                                                        <DataGridTextColumn x:Name="ColDevHistoryEndpoint" Header="端点" Binding="{Binding EndpointText}" Width="132"/>
+                                                        <DataGridTemplateColumn x:Name="ColDevHistoryResult" Header="结果" Width="64">
+                                                            <DataGridTemplateColumn.CellTemplate>
+                                                                <DataTemplate>
+                                                                    <Border x:Name="DevCallResultBadge" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                            Background="{StaticResource AccentGreenSoft}" BorderBrush="{StaticResource AccentGreenBorder}" BorderThickness="1" CornerRadius="9" Padding="7,1">
+                                                                        <TextBlock x:Name="DevCallResultText" Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentGreen}"/>
+                                                                    </Border>
+                                                                    <DataTemplate.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSuccess}" Value="False">
+                                                                            <Setter TargetName="DevCallResultBadge" Property="Background" Value="{StaticResource AccentRedSoft}"/>
+                                                                            <Setter TargetName="DevCallResultBadge" Property="BorderBrush" Value="{StaticResource AccentRedBorder}"/>
+                                                                            <Setter TargetName="DevCallResultText" Property="Foreground" Value="{StaticResource AccentRed}"/>
+                                                                        </DataTrigger>
+                                                                    </DataTemplate.Triggers>
+                                                                </DataTemplate>
+                                                            </DataGridTemplateColumn.CellTemplate>
+                                                        </DataGridTemplateColumn>
+                                                        <DataGridTextColumn x:Name="ColDevHistoryLatency" Header="耗时" Binding="{Binding LatencyText}" Width="72"/>
+                                                        <DataGridTextColumn x:Name="ColDevHistoryAudio" Header="音频时长" Binding="{Binding AudioText}" Width="82"/>
+                                                        <DataGridTextColumn x:Name="ColDevHistoryFileSize" Header="生成文件大小" Binding="{Binding FileSizeText}" Width="96"/>
+                                                        <DataGridTextColumn x:Name="ColDevHistoryDetail" Header="说明" Binding="{Binding DetailText}" Width="150"/>
+                                                    </DataGrid.Columns>
+                                                </DataGrid>
+                                                <DockPanel Margin="0,6,0,0" LastChildFill="False">
+                                                    <TextBlock x:Name="TxtDevHistoryPager" DockPanel.Dock="Left" Style="{StaticResource HintText}" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis" Text="已加载 0 / 共 0 条"/>
+                                                    <Button x:Name="BtnDevHistoryMore" DockPanel.Dock="Right" Content="加载更多" Style="{StaticResource SmallButton}"
+                                                            Padding="10,3" Click="DevHistoryLoadMore_Click"/>
+                                                </DockPanel>
+                                            </StackPanel>
+                                        </Border>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>

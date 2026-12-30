@@ -65,27 +65,67 @@ public sealed record DailyUsageItem(
     long SentBytes);
 
 /// <summary>
+/// 单台设备的一条调用历史记录（不可变）：包含调用时间、类型、端点、结果与耗时等关键信息。
+/// </summary>
+public sealed record DeviceCallRecord(
+    long Id,
+    DateTime TimestampUtc,
+    string DeviceId,
+    string CallType,
+    string Endpoint,
+    bool Success,
+    string? Model,
+    string? Format,
+    double LatencyMs,
+    double AudioSeconds,
+    long FileSizeBytes,
+    int StatusCode,
+    string? Error);
+
+/// <summary>
+/// 设备调用历史的分页查询结果。
+/// </summary>
+public sealed record DeviceCallPage(
+    string DeviceId,
+    IReadOnlyList<DeviceCallRecord> Items,
+    int Total,
+    int Offset,
+    int Limit,
+    bool HasMore);
+
+/// <summary>
 /// 已连接设备用量统计服务：
 /// - 按客户端 IP 归并设备，最近 5 分钟内有请求视为在线，设备列表保留本次运行历史；
 /// - 仅成功 /v1/audio/speech 请求计入调用次数、音频时长、生成耗时与 WAV/MP3 占比，失败请求单独计数；
+/// - 记录每台设备的完整调用历史（TTS / ASR / 其他请求的时间、类型、结果、耗时、音频时长、错误原因等），
+///   支持按时间升序/降序分页查询；
 /// - 接收/发送用量为网关与设备之间的 HTTP 双向字节数（包含非 TTS 请求与错误响应）；
-/// - 每日汇总按本地日期滚动保留最近 7 天并持久化到 %LOCALAPPDATA%\AudioCppDesktop\device-usage.json。
+/// - 每日汇总按本地日期滚动保留最近 7 天，调用历史与每日汇总一起持久化到 %LOCALAPPDATA%\AudioCppDesktop\device-usage.json。
 /// </summary>
 public sealed class DeviceUsageService : IDisposable
 {
     public const int DefaultRetentionDays = 7;
+    public const int DefaultCallPageSize = 50;
+    public const int MaxCallPageSize = 500;
+    public const string CallTypeSpeech = "speech";
+    public const string CallTypeTranscription = "transcription";
+    public const string CallTypeOther = "other";
     public static readonly TimeSpan OnlineWindow = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan FrequencyWindow = TimeSpan.FromMinutes(1);
     private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private const string DateKeyFormat = "yyyy-MM-dd";
+    private const string EndpointSpeech = "/v1/audio/speech";
+    private const string EndpointTranscription = "/v1/audio/transcriptions";
 
     private readonly object _lock = new();
     private readonly object _ioLock = new();
     private readonly Dictionary<string, DeviceState> _devices = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DailyState> _daily = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<DeviceCallRecord>> _calls = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _storagePath;
     private readonly int _retentionDays;
     private readonly System.Threading.Timer? _saveTimer;
+    private long _callIdCounter;
     private bool _disposed;
 
     /// <summary>任意设备数据发生变化时触发（可能来自连接处理线程，订阅方需自行切换到 UI 线程）。</summary>
@@ -141,13 +181,16 @@ public sealed class DeviceUsageService : IDisposable
         Updated?.Invoke();
     }
 
-    /// <summary>记录一次成功的 /v1/audio/speech 请求（含音频时长与网关端到端生成耗时）。</summary>
-    public void RecordTtsSuccess(string? deviceIp, string? format, double audioSeconds, double generationMs)
+    /// <summary>记录一次成功的 /v1/audio/speech 请求（含音频时长、生成耗时与生成文件大小）。</summary>
+    public void RecordTtsSuccess(
+        string? deviceIp, string? format, double audioSeconds, double generationMs, string? model = null,
+        long fileSizeBytes = 0)
     {
         var ip = NormalizeDeviceId(deviceIp);
         if (ip is null) return;
         if (!double.IsFinite(audioSeconds) || audioSeconds < 0) audioSeconds = 0;
         if (!double.IsFinite(generationMs) || generationMs < 0) generationMs = 0;
+        if (fileSizeBytes < 0) fileSizeBytes = 0;
 
         var now = DateTime.UtcNow;
         var normalizedFormat = string.IsNullOrWhiteSpace(format)
@@ -176,16 +219,21 @@ public sealed class DeviceUsageService : IDisposable
             else day.OtherCalls++;
             day.AudioSeconds += audioSeconds;
             day.GenerationMs += generationMs;
+            AppendCallLocked(ip, now, CallTypeSpeech, EndpointSpeech, success: true,
+                model, normalizedFormat, generationMs, audioSeconds, fileSizeBytes, 200, null);
         }
         ScheduleSave();
         Updated?.Invoke();
     }
 
     /// <summary>记录一次失败的 TTS 请求（HTTP 非 2xx 或网关/转码错误），失败请求单独计数。</summary>
-    public void RecordTtsFailure(string? deviceIp)
+    public void RecordTtsFailure(
+        string? deviceIp, string? error = null, int statusCode = 0, string? model = null,
+        string? format = null, double latencyMs = 0)
     {
         var ip = NormalizeDeviceId(deviceIp);
         if (ip is null) return;
+        if (!double.IsFinite(latencyMs) || latencyMs < 0) latencyMs = 0;
 
         var now = DateTime.UtcNow;
         lock (_lock)
@@ -196,9 +244,144 @@ public sealed class DeviceUsageService : IDisposable
             device.FailureCalls++;
             var day = GetOrCreateDaily(GetLocalDateKey(now));
             day.FailureCalls++;
+            AppendCallLocked(ip, now, CallTypeSpeech, EndpointSpeech, success: false,
+                model, format, latencyMs, 0, 0, statusCode, error);
         }
         ScheduleSave();
         Updated?.Invoke();
+    }
+
+    /// <summary>记录一次成功的 /v1/audio/transcriptions 请求（仅计入调用历史，不计入 TTS 用量计数）。</summary>
+    public void RecordTranscriptionSuccess(
+        string? deviceIp, double audioSeconds, double latencyMs, string? model = null, int statusCode = 200)
+    {
+        var ip = NormalizeDeviceId(deviceIp);
+        if (ip is null) return;
+        if (!double.IsFinite(audioSeconds) || audioSeconds < 0) audioSeconds = 0;
+        if (!double.IsFinite(latencyMs) || latencyMs < 0) latencyMs = 0;
+
+        var now = DateTime.UtcNow;
+        lock (_lock)
+        {
+            if (_disposed) return;
+            var device = GetOrCreateDevice(ip, now);
+            device.LastSeenUtc = now;
+            AppendCallLocked(ip, now, CallTypeTranscription, EndpointTranscription, success: true,
+                model, null, latencyMs, audioSeconds, 0, statusCode, null);
+        }
+        ScheduleSave();
+        Updated?.Invoke();
+    }
+
+    /// <summary>记录一次失败的 /v1/audio/transcriptions 请求（仅计入调用历史）。</summary>
+    public void RecordTranscriptionFailure(
+        string? deviceIp, string? error = null, int statusCode = 0, string? model = null, double latencyMs = 0)
+    {
+        var ip = NormalizeDeviceId(deviceIp);
+        if (ip is null) return;
+        if (!double.IsFinite(latencyMs) || latencyMs < 0) latencyMs = 0;
+
+        var now = DateTime.UtcNow;
+        lock (_lock)
+        {
+            if (_disposed) return;
+            var device = GetOrCreateDevice(ip, now);
+            device.LastSeenUtc = now;
+            AppendCallLocked(ip, now, CallTypeTranscription, EndpointTranscription, success: false,
+                model, null, latencyMs, 0, 0, statusCode, error);
+        }
+        ScheduleSave();
+        Updated?.Invoke();
+    }
+
+    /// <summary>记录一次其他 HTTP 请求（非 speech / transcriptions），仅写入调用历史。</summary>
+    public void RecordOtherCall(
+        string? deviceIp, string? endpoint, bool success, int statusCode, double latencyMs, string? error = null)
+    {
+        var ip = NormalizeDeviceId(deviceIp);
+        if (ip is null) return;
+        if (!double.IsFinite(latencyMs) || latencyMs < 0) latencyMs = 0;
+        endpoint ??= "/";
+        var queryIndex = endpoint.IndexOf('?');
+        if (queryIndex >= 0) endpoint = endpoint[..queryIndex];
+        var normalizedEndpoint = string.IsNullOrWhiteSpace(endpoint) ? "/" : endpoint.Trim();
+
+        var now = DateTime.UtcNow;
+        lock (_lock)
+        {
+            if (_disposed) return;
+            var device = GetOrCreateDevice(ip, now);
+            device.LastSeenUtc = now;
+            AppendCallLocked(ip, now, CallTypeOther, normalizedEndpoint, success,
+                null, null, latencyMs, 0, 0, statusCode, error);
+        }
+        ScheduleSave();
+        Updated?.Invoke();
+    }
+
+    /// <summary>
+    /// 按设备分页查询调用历史：descending=true 为最新在前，false 为最早在前。
+    /// 同一设备内按时间排序（时间相同按写入顺序），切换设备时仅返回该设备自己的记录。
+    /// </summary>
+    public DeviceCallPage QueryDeviceCalls(
+        string? deviceId, int offset = 0, int limit = DefaultCallPageSize, bool descending = true)
+    {
+        var ip = NormalizeDeviceId(deviceId);
+        if (ip is null)
+        {
+            return new DeviceCallPage(string.Empty, [], 0, 0, 0, false);
+        }
+        offset = Math.Max(0, offset);
+        limit = limit <= 0 ? DefaultCallPageSize : Math.Min(limit, MaxCallPageSize);
+
+        lock (_lock)
+        {
+            if (!_calls.TryGetValue(ip, out var calls) || calls.Count == 0)
+            {
+                return new DeviceCallPage(ip, [], 0, offset, limit, false);
+            }
+            var total = calls.Count;
+            var count = Math.Clamp(total - offset, 0, limit);
+            var items = new DeviceCallRecord[count];
+            for (var i = 0; i < count; i++)
+            {
+                var index = descending ? total - 1 - (offset + i) : offset + i;
+                items[i] = calls[index];
+            }
+            return new DeviceCallPage(ip, items, total, offset, limit, offset + count < total);
+        }
+    }
+
+    /// <summary>向指定设备的调用历史追加一条记录（调用方需持有 _lock）。</summary>
+    private void AppendCallLocked(
+        string deviceId, DateTime nowUtc, string callType, string endpoint, bool success,
+        string? model, string? format, double latencyMs, double audioSeconds, long fileSizeBytes,
+        int statusCode, string? error)
+    {
+        if (!_calls.TryGetValue(deviceId, out var calls))
+        {
+            calls = [];
+            _calls[deviceId] = calls;
+        }
+        // 保持按时间升序：系统时钟回拨时沿用上一条记录的时间，配合递增 Id 维持稳定排序
+        if (calls.Count > 0 && nowUtc < calls[^1].TimestampUtc)
+        {
+            nowUtc = calls[^1].TimestampUtc;
+        }
+        calls.Add(new DeviceCallRecord(
+            ++_callIdCounter,
+            nowUtc,
+            deviceId,
+            callType,
+            endpoint,
+            success,
+            string.IsNullOrWhiteSpace(model) ? null : model.Trim(),
+            string.IsNullOrWhiteSpace(format) ? null : format.Trim().ToLowerInvariant(),
+            double.IsFinite(latencyMs) && latencyMs > 0 ? latencyMs : 0,
+            double.IsFinite(audioSeconds) && audioSeconds > 0 ? audioSeconds : 0,
+            fileSizeBytes > 0 ? fileSizeBytes : 0,
+            statusCode,
+            string.IsNullOrWhiteSpace(error) ? null : error.Trim()));
     }
 
     /// <summary>获取当前快照；设备列表按在线优先、调用频率/成功次数/最近活跃排序。</summary>
@@ -293,7 +476,7 @@ public sealed class DeviceUsageService : IDisposable
         }
     }
 
-    /// <summary>清空本次运行的设备记录与全部每日汇总，并立即持久化。</summary>
+    /// <summary>清空本次运行的设备记录、调用历史与全部每日汇总，并立即持久化。</summary>
     public void Reset()
     {
         lock (_lock)
@@ -301,6 +484,7 @@ public sealed class DeviceUsageService : IDisposable
             if (_disposed) return;
             _devices.Clear();
             _daily.Clear();
+            _calls.Clear();
         }
         SaveNow();
         Updated?.Invoke();
@@ -351,34 +535,90 @@ public sealed class DeviceUsageService : IDisposable
             if (!File.Exists(_storagePath)) return;
             var json = File.ReadAllText(_storagePath, Encoding.UTF8);
             var state = JsonSerializer.Deserialize<PersistedState>(json);
-            if (state?.Days is null || state.Days.Count == 0) return;
+            if (state is null) return;
 
-            var today = DateTime.Today;
-            var cutoff = today.AddDays(-(_retentionDays - 1));
-            foreach (var item in state.Days)
+            if (state.Days is not null)
             {
-                if (string.IsNullOrWhiteSpace(item.Date)) continue;
-                if (!DateTime.TryParseExact(item.Date, DateKeyFormat, CultureInfo.InvariantCulture,
-                        DateTimeStyles.None, out var date)) continue;
-                if (date < cutoff || date > today) continue;
-                _daily[item.Date] = new DailyState
+                var today = DateTime.Today;
+                var cutoff = today.AddDays(-(_retentionDays - 1));
+                foreach (var item in state.Days)
                 {
-                    SuccessCalls = item.SuccessCalls,
-                    FailureCalls = item.FailureCalls,
-                    WavCalls = item.WavCalls,
-                    Mp3Calls = item.Mp3Calls,
-                    OtherCalls = item.OtherCalls,
-                    AudioSeconds = item.AudioSeconds,
-                    GenerationMs = item.GenerationMs,
-                    ReceivedBytes = item.ReceivedBytes,
-                    SentBytes = item.SentBytes
-                };
+                    if (string.IsNullOrWhiteSpace(item.Date)) continue;
+                    if (!DateTime.TryParseExact(item.Date, DateKeyFormat, CultureInfo.InvariantCulture,
+                            DateTimeStyles.None, out var date)) continue;
+                    if (date < cutoff || date > today) continue;
+                    _daily[item.Date] = new DailyState
+                    {
+                        SuccessCalls = item.SuccessCalls,
+                        FailureCalls = item.FailureCalls,
+                        WavCalls = item.WavCalls,
+                        Mp3Calls = item.Mp3Calls,
+                        OtherCalls = item.OtherCalls,
+                        AudioSeconds = item.AudioSeconds,
+                        GenerationMs = item.GenerationMs,
+                        ReceivedBytes = item.ReceivedBytes,
+                        SentBytes = item.SentBytes
+                    };
+                }
+            }
+
+            // 兼容旧版本统计文件（没有 Calls 字段）：只加载每日汇总，调用历史为空
+            if (state.Calls is { Count: > 0 })
+            {
+                var loaded = new List<DeviceCallRecord>(state.Calls.Count);
+                foreach (var item in state.Calls)
+                {
+                    var deviceId = NormalizeDeviceId(item.DeviceId);
+                    if (deviceId is null) continue;
+                    if (string.IsNullOrWhiteSpace(item.CallType)) continue;
+                    if (item.TimestampUtc == default) continue;
+                    var timestampUtc = item.TimestampUtc.Kind switch
+                    {
+                        DateTimeKind.Utc => item.TimestampUtc,
+                        DateTimeKind.Local => item.TimestampUtc.ToUniversalTime(),
+                        _ => DateTime.SpecifyKind(item.TimestampUtc, DateTimeKind.Utc)
+                    };
+                    loaded.Add(new DeviceCallRecord(
+                        item.Id > 0 ? item.Id : long.MaxValue,
+                        timestampUtc,
+                        deviceId,
+                        item.CallType.Trim(),
+                        string.IsNullOrWhiteSpace(item.Endpoint) ? "/" : item.Endpoint.Trim(),
+                        item.Success,
+                        string.IsNullOrWhiteSpace(item.Model) ? null : item.Model.Trim(),
+                        string.IsNullOrWhiteSpace(item.Format) ? null : item.Format.Trim().ToLowerInvariant(),
+                        double.IsFinite(item.LatencyMs) && item.LatencyMs > 0 ? item.LatencyMs : 0,
+                        double.IsFinite(item.AudioSeconds) && item.AudioSeconds > 0 ? item.AudioSeconds : 0,
+                        item.FileSizeBytes > 0 ? item.FileSizeBytes : 0,
+                        item.StatusCode,
+                        string.IsNullOrWhiteSpace(item.Error) ? null : item.Error.Trim()));
+                }
+                // 按时间（同时间按原 Id）全局排序后重建连续 Id，保证各设备内部时间有序且 Id 唯一
+                loaded.Sort(static (a, b) =>
+                {
+                    var cmp = a.TimestampUtc.CompareTo(b.TimestampUtc);
+                    return cmp != 0 ? cmp : a.Id.CompareTo(b.Id);
+                });
+                long nextId = 0;
+                foreach (var record in loaded)
+                {
+                    var normalized = record with { Id = ++nextId };
+                    if (!_calls.TryGetValue(normalized.DeviceId, out var list))
+                    {
+                        list = [];
+                        _calls[normalized.DeviceId] = list;
+                    }
+                    list.Add(normalized);
+                }
+                _callIdCounter = nextId;
             }
         }
         catch
         {
             // 统计文件损坏或无法读取时忽略历史数据，不影响本次运行统计
             _daily.Clear();
+            _calls.Clear();
+            _callIdCounter = 0;
         }
     }
 
@@ -405,9 +645,9 @@ public sealed class DeviceUsageService : IDisposable
 
                 snapshot = new PersistedState
                 {
-                    Version = 1,
+                    Version = 2,
                     RetentionDays = _retentionDays,
-                    Days = _daily
+                    Days = [.. _daily
                         .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                         .Select(kv => new PersistedDay
                         {
@@ -421,8 +661,26 @@ public sealed class DeviceUsageService : IDisposable
                             GenerationMs = kv.Value.GenerationMs,
                             ReceivedBytes = kv.Value.ReceivedBytes,
                             SentBytes = kv.Value.SentBytes
-                        })
-                        .ToList()
+                        })],
+                    Calls = [.. _calls
+                        .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                        .SelectMany(kv => kv.Value)
+                        .Select(call => new PersistedCall
+                        {
+                            Id = call.Id,
+                            TimestampUtc = call.TimestampUtc,
+                            DeviceId = call.DeviceId,
+                            CallType = call.CallType,
+                            Endpoint = call.Endpoint,
+                            Success = call.Success,
+                            Model = call.Model,
+                            Format = call.Format,
+                            LatencyMs = call.LatencyMs,
+                            AudioSeconds = call.AudioSeconds,
+                            FileSizeBytes = call.FileSizeBytes,
+                            StatusCode = call.StatusCode,
+                            Error = call.Error
+                        })]
                 };
             }
 
@@ -490,6 +748,24 @@ public sealed class DeviceUsageService : IDisposable
         public int Version { get; set; }
         public int RetentionDays { get; set; }
         public List<PersistedDay> Days { get; set; } = [];
+        public List<PersistedCall> Calls { get; set; } = [];
+    }
+
+    private sealed class PersistedCall
+    {
+        public long Id { get; set; }
+        public DateTime TimestampUtc { get; set; }
+        public string DeviceId { get; set; } = string.Empty;
+        public string CallType { get; set; } = string.Empty;
+        public string Endpoint { get; set; } = string.Empty;
+        public bool Success { get; set; }
+        public string? Model { get; set; }
+        public string? Format { get; set; }
+        public double LatencyMs { get; set; }
+        public double AudioSeconds { get; set; }
+        public long FileSizeBytes { get; set; }
+        public int StatusCode { get; set; }
+        public string? Error { get; set; }
     }
 
     private sealed class PersistedDay
