@@ -54,7 +54,7 @@ internal static class LocalHttpMp3Proxy
         ModelCallStatsService? modelStats,
         CancellationToken ct)
     {
-        var traffic = new ConnectionTraffic();
+        var traffic = new ConnectionTraffic(usage, deviceIp);
         try
         {
             await HandleConnectionCoreAsync(
@@ -62,10 +62,7 @@ internal static class LocalHttpMp3Proxy
         }
         finally
         {
-            if (usage is not null && !string.IsNullOrWhiteSpace(deviceIp))
-            {
-                usage.RecordTraffic(deviceIp, traffic.ReceivedBytes, traffic.SentBytes);
-            }
+            traffic.Flush();
         }
     }
 
@@ -199,8 +196,10 @@ internal static class LocalHttpMp3Proxy
         {
             var responseTap = call is not null ? new SpeechResponseTap(call, format) : null;
             Action? sendFailed = call is null ? null : call.RecordFailure;
+            // 透传时统一改写为 Connection: close，避免后端与客户端 keep-alive 导致连接长期挂起、流量统计延迟写入
+            var outgoingHead = BuildUpstreamRequestHead(headerData, headerEnd, body.Length);
             await ForwardRawRequestAsync(
-                client, upstream, headerData, headerEnd + 4, body,
+                client, upstream, outgoingHead, outgoingHead.Length, body,
                 responseTap, sendFailed, traffic, ct).ConfigureAwait(false);
             return;
         }
@@ -426,19 +425,10 @@ internal static class LocalHttpMp3Proxy
         var responseTap = new TranscriptionResponseTap(call);
         Action sendFailed = call.RecordFailure;
 
-        if (request.Chunked)
-        {
-            var rebuiltHead = BuildUpstreamRequestHead(headerData, headerEnd, body.Length);
-            await ForwardRawRequestAsync(
-                client, upstream, rebuiltHead, rebuiltHead.Length, body,
-                responseTap, sendFailed, traffic, ct).ConfigureAwait(false);
-        }
-        else
-        {
-            await ForwardRawRequestAsync(
-                client, upstream, headerData, headerEnd + 4, body,
-                responseTap, sendFailed, traffic, ct).ConfigureAwait(false);
-        }
+        var rebuiltHead = BuildUpstreamRequestHead(headerData, headerEnd, body.Length);
+        await ForwardRawRequestAsync(
+            client, upstream, rebuiltHead, rebuiltHead.Length, body,
+            responseTap, sendFailed, traffic, ct).ConfigureAwait(false);
     }
 
     private static async Task<byte[]> ReadChunkedRequestBodyAsync(
@@ -849,7 +839,8 @@ internal static class LocalHttpMp3Proxy
     {
         try
         {
-            await SendAllAsync(upstream, initial, null, ct).ConfigureAwait(false);
+            var outgoing = BuildOutgoingInitialBytes(initial);
+            await SendAllAsync(upstream, outgoing, null, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -858,6 +849,28 @@ internal static class LocalHttpMp3Proxy
         }
         await PumpBothWaysAsync(client, upstream, traffic, responseTap, ct).ConfigureAwait(false);
         responseTap?.Complete();
+    }
+
+    /// <summary>
+    /// 将客户端原始请求头改写为 Connection: close（保留已随首包到达的请求体字节），
+    /// 防止后端保持长连接导致网关转发一直不结束、连接级流量统计延迟。
+    /// </summary>
+    private static byte[] BuildOutgoingInitialBytes(byte[] initial)
+    {
+        var headerEnd = IndexOfHeaderEnd(initial);
+        if (headerEnd < 0) return initial;
+        if (!TryParseRequest(initial.AsSpan(0, headerEnd), out var request)) return initial;
+        if (request.Chunked || request.ContentLength < 0) return initial;
+
+        var rebuiltHead = BuildUpstreamRequestHead(initial, headerEnd, request.ContentLength);
+        var bodyStart = headerEnd + 4;
+        var bufferedBody = Math.Min(Math.Max(0, initial.Length - bodyStart), request.ContentLength);
+        if (bufferedBody <= 0) return rebuiltHead;
+
+        var result = new byte[rebuiltHead.Length + bufferedBody];
+        Buffer.BlockCopy(rebuiltHead, 0, result, 0, rebuiltHead.Length);
+        Buffer.BlockCopy(initial, bodyStart, result, rebuiltHead.Length, bufferedBody);
+        return result;
     }
 
     private static async Task ForwardRawRequestAsync(
@@ -905,6 +918,7 @@ internal static class LocalHttpMp3Proxy
         CancellationToken ct)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        var flushedAtResponseEnd = false;
         try
         {
             while (!ct.IsCancellationRequested)
@@ -943,6 +957,12 @@ internal static class LocalHttpMp3Proxy
                     {
                         return;
                     }
+                }
+                // 响应已完整送达客户端：立即写入已发送字节，无需等待连接关闭或 keep-alive 超时
+                if (!sourceIsClient && !flushedAtResponseEnd && responseTap?.IsFinished == true)
+                {
+                    traffic.Flush();
+                    flushedAtResponseEnd = true;
                 }
             }
         }
@@ -1213,12 +1233,15 @@ internal static class LocalHttpMp3Proxy
 
     /// <summary>
     /// 单条客户端连接的 HTTP 流量计数：received = 客户端 → 网关，sent = 网关 → 客户端。
-    /// 在连接结束时一次性写入统计服务，避免每收到一块数据都触发 UI 刷新。
+    /// 支持在响应完成时增量写入统计服务，连接结束时再补齐剩余字节，避免长连接导致流量长期不更新。
     /// </summary>
-    private sealed class ConnectionTraffic
+    private sealed class ConnectionTraffic(DeviceUsageService? usage, string? deviceIp)
     {
+        private readonly object _flushLock = new();
         private long _received;
         private long _sent;
+        private long _flushedReceived;
+        private long _flushedSent;
 
         public long ReceivedBytes => Interlocked.Read(ref _received);
         public long SentBytes => Interlocked.Read(ref _sent);
@@ -1231,6 +1254,23 @@ internal static class LocalHttpMp3Proxy
         public void AddSent(int bytes)
         {
             if (bytes > 0) Interlocked.Add(ref _sent, bytes);
+        }
+
+        /// <summary>将上次写入后新增的收发字节增量写入设备用量统计。</summary>
+        public void Flush()
+        {
+            if (usage is null || string.IsNullOrWhiteSpace(deviceIp)) return;
+            lock (_flushLock)
+            {
+                var received = Interlocked.Read(ref _received);
+                var sent = Interlocked.Read(ref _sent);
+                var deltaReceived = received - _flushedReceived;
+                var deltaSent = sent - _flushedSent;
+                if (deltaReceived <= 0 && deltaSent <= 0) return;
+                _flushedReceived = received;
+                _flushedSent = sent;
+                usage.RecordTraffic(deviceIp, deltaReceived, deltaSent);
+            }
         }
     }
 
@@ -1339,6 +1379,7 @@ internal static class LocalHttpMp3Proxy
     /// <summary>透传路径的通用响应观察器基类。</summary>
     private abstract class ResponseTap
     {
+        public abstract bool IsFinished { get; }
         public abstract void OnUpstreamData(ReadOnlySpan<byte> data);
         public abstract void Complete();
     }
@@ -1360,6 +1401,8 @@ internal static class LocalHttpMp3Proxy
         private long _bodyBytesObserved;
         private int _statusCode;
         private double _headerDurationSeconds;
+
+        public override bool IsFinished => _finished;
 
         public override void OnUpstreamData(ReadOnlySpan<byte> data)
         {
@@ -1508,6 +1551,8 @@ internal static class LocalHttpMp3Proxy
         private long _contentLength = -1;
         private long _bodyBytesObserved;
         private int _statusCode;
+
+        public override bool IsFinished => _finished;
 
         public override void OnUpstreamData(ReadOnlySpan<byte> data)
         {

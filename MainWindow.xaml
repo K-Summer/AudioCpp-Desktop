@@ -1089,7 +1089,7 @@
                                     </StackPanel>
                                 </DockPanel>
                                 <TextBlock x:Name="TxtModelStatsHint" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,8"
-                                           Text="记录每次 /v1/audio/speech 与 /v1/audio/transcriptions 模型调用的模型名称、时间、输入/输出 token、响应耗时与成功/失败状态；token 优先采用响应中的 usage，缺失时按统一规则估算（文本 CJK 一字一 token、ASCII 每 4 字符约 1 token；音频 25 token/秒）。记录最多保留 30 天、5000 条，并持久化到本地。"/>
+                                           Text="记录每次 /v1/audio/speech 与 /v1/audio/transcriptions 模型调用的模型名称、时间、输入/输出 token、响应耗时与成功/失败状态；token 优先采用响应中的 usage，缺失时按统一规则估算（文本 CJK 一字一 token、ASCII 每 4 字符约 1 token；音频 25 token/秒）。调用记录不设上限，按天分文件持久化到本地。"/>
                                 <UniformGrid Columns="3">
                                     <Border Background="{StaticResource BgSubtle}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,8">
                                         <StackPanel>

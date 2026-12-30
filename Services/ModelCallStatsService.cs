@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -156,60 +157,73 @@ public static class ModelCallTokenEstimator
 /// 模型调用统计服务：
 /// - 记录每次 TTS / ASR 模型调用的模型、时间、输入/输出 token、响应耗时与成功/失败；
 /// - 支持按 UTC 时间范围查询，并生成模型维度汇总与最近调用明细；
-/// - 保留最近 30 天、最多 5000 条记录，持久化到 %LOCALAPPDATA%\AudioCppDesktop\model-call-stats.json。
+/// - 调用记录不设上限（不按条数或天数裁剪），按本地日期分文件持久化到 %LOCALAPPDATA%\AudioCppDesktop\model-call-stats\yyyy-MM-dd.json。
 /// </summary>
 public sealed class ModelCallStatsService : IDisposable
 {
-    public const int DefaultRetentionDays = 30;
-    public const int DefaultMaxRecords = 5000;
     public const string EndpointSpeech = "speech";
     public const string EndpointTranscription = "transcription";
+    private const string DayFileFormat = "yyyy-MM-dd";
     private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
 
     private readonly object _lock = new();
     private readonly object _ioLock = new();
     private readonly List<ModelCallRecord> _records = [];
-    private readonly string _storagePath;
-    private readonly int _retentionDays;
-    private readonly int _maxRecords;
+    private readonly Dictionary<string, long> _dirtyDayVersions = new(StringComparer.Ordinal);
+    private readonly string _storageDirectory;
+    private readonly string _legacyFilePath;
     private readonly System.Threading.Timer? _saveTimer;
     private long _nextId = 1;
+    private long _dayVersionCounter;
+    private bool _resetPending;
     private bool _disposed;
 
     /// <summary>有新的调用记录时触发（可能来自连接处理线程，订阅方需自行切换到 UI 线程）。</summary>
     public event Action? Updated;
 
-    public string StoragePath => _storagePath;
-    public int RetentionDays => _retentionDays;
-    public int MaxRecords => _maxRecords;
+    /// <summary>按天记录文件所在目录（每个本地日期一个 yyyy-MM-dd.json）。</summary>
+    public string StorageDirectory => _storageDirectory;
 
-    public ModelCallStatsService(
-        string? storagePath = null,
-        int retentionDays = DefaultRetentionDays,
-        int maxRecords = DefaultMaxRecords)
+    public ModelCallStatsService(string? storageDirectory = null)
     {
-        _retentionDays = retentionDays >= 1 ? retentionDays : DefaultRetentionDays;
-        _maxRecords = maxRecords >= 100 ? maxRecords : DefaultMaxRecords;
-        _storagePath = string.IsNullOrWhiteSpace(storagePath) ? ResolveDefaultStoragePath() : storagePath;
+        (_storageDirectory, _legacyFilePath) = ResolveStorageLocation(storageDirectory);
         LoadPersisted();
         _saveTimer = new System.Threading.Timer(_ => SaveNow(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
-    private static string ResolveDefaultStoragePath()
+    private static (string Directory, string LegacyFile) ResolveStorageLocation(string? storagePath)
     {
+        if (!string.IsNullOrWhiteSpace(storagePath))
+        {
+            var trimmed = storagePath.Trim();
+            if (trimmed.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                var parent = Path.GetDirectoryName(trimmed);
+                var dirName = Path.GetFileNameWithoutExtension(trimmed);
+                var dir = string.IsNullOrWhiteSpace(parent) ? dirName : Path.Combine(parent, dirName);
+                return (dir, trimmed);
+            }
+            return (trimmed, trimmed + ".json");
+        }
+
         var baseDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(baseDir)) baseDir = AppContext.BaseDirectory;
         try
         {
-            var dir = Path.Combine(baseDir, "AudioCppDesktop");
+            var root = Path.Combine(baseDir, "AudioCppDesktop");
+            var dir = Path.Combine(root, "model-call-stats");
             Directory.CreateDirectory(dir);
-            return Path.Combine(dir, "model-call-stats.json");
+            return (dir, Path.Combine(root, "model-call-stats.json"));
         }
         catch
         {
-            return Path.Combine(Path.GetTempPath(), "AudioCppDesktop-model-call-stats.json");
+            var dir = Path.Combine(Path.GetTempPath(), "AudioCppDesktop-model-call-stats");
+            return (dir, dir + ".json");
         }
     }
+
+    private static string GetDayKey(DateTime timestampUtc)
+        => timestampUtc.ToLocalTime().ToString(DayFileFormat, CultureInfo.InvariantCulture);
 
     /// <summary>记录一次模型调用（默认以当前 UTC 时间作为调用时间）。</summary>
     public void Add(
@@ -229,6 +243,7 @@ public sealed class ModelCallStatsService : IDisposable
         if (outputTokens < 0) outputTokens = 0;
         if (!double.IsFinite(latencyMs) || latencyMs < 0) latencyMs = 0;
         var timestamp = (timestampUtc ?? DateTime.UtcNow).ToUniversalTime();
+        var dayKey = GetDayKey(timestamp);
 
         lock (_lock)
         {
@@ -237,7 +252,7 @@ public sealed class ModelCallStatsService : IDisposable
                 _nextId++, timestamp, normalizedModel, normalizedEndpoint,
                 inputTokens, outputTokens, latencyMs, success);
             _records.Add(record);
-            PruneLocked(DateTime.UtcNow);
+            _dirtyDayVersions[dayKey] = ++_dayVersionCounter;
         }
         ScheduleSave();
         Updated?.Invoke();
@@ -344,6 +359,8 @@ public sealed class ModelCallStatsService : IDisposable
         {
             if (_disposed) return;
             _records.Clear();
+            _dirtyDayVersions.Clear();
+            _resetPending = true;
         }
         SaveNow();
         Updated?.Invoke();
@@ -355,66 +372,128 @@ public sealed class ModelCallStatsService : IDisposable
         return model.Trim();
     }
 
-    private void PruneLocked(DateTime nowUtc)
-    {
-        var cutoff = nowUtc.AddDays(-_retentionDays);
-        if (_records.Count > 0)
-        {
-            _records.RemoveAll(record => record.TimestampUtc < cutoff);
-        }
-        if (_records.Count > _maxRecords)
-        {
-            _records.RemoveRange(0, _records.Count - _maxRecords);
-        }
-    }
-
     private void LoadPersisted()
     {
+        try { Directory.CreateDirectory(_storageDirectory); } catch { }
+
+        var loaded = new List<ModelCallRecord>();
+        var hasDailyFiles = false;
+
+        // 读取按天文件（每个本地日期一个 yyyy-MM-dd.json）
         try
         {
-            if (!File.Exists(_storagePath)) return;
-            var json = File.ReadAllText(_storagePath, Encoding.UTF8);
-            var state = JsonSerializer.Deserialize<PersistedState>(json);
-            if (state?.Calls is null || state.Calls.Count == 0) return;
-
-            var now = DateTime.UtcNow;
-            var cutoff = now.AddDays(-_retentionDays);
-            var loaded = new List<ModelCallRecord>();
-            long maxId = 0;
-            foreach (var item in state.Calls)
+            if (Directory.Exists(_storageDirectory))
             {
-                var timestamp = DateTime.SpecifyKind(item.TimestampUtc, DateTimeKind.Utc);
-                if (timestamp < cutoff) continue;
-                var id = item.Id > 0 ? item.Id : maxId + 1;
-                maxId = Math.Max(maxId, id);
-                loaded.Add(new ModelCallRecord(
-                    id,
-                    timestamp,
-                    NormalizeModel(item.Model),
-                    string.IsNullOrWhiteSpace(item.Endpoint) ? EndpointSpeech : item.Endpoint.Trim().ToLowerInvariant(),
-                    Math.Max(0, item.InputTokens),
-                    Math.Max(0, item.OutputTokens),
-                    double.IsFinite(item.LatencyMs) && item.LatencyMs >= 0 ? item.LatencyMs : 0,
-                    item.Success));
+                foreach (var file in Directory.EnumerateFiles(_storageDirectory, "*.json"))
+                {
+                    try
+                    {
+                        var json = File.ReadAllText(file, Encoding.UTF8);
+                        var state = JsonSerializer.Deserialize<PersistedDailyFile>(json);
+                        if (state?.Calls is null) continue;
+                        hasDailyFiles = true;
+                        foreach (var item in state.Calls) AppendPersistedCall(loaded, item);
+                    }
+                    catch
+                    {
+                        // 单个日期文件损坏时忽略该文件
+                    }
+                }
             }
-            loaded.Sort(static (a, b) =>
-            {
-                var cmp = a.TimestampUtc.CompareTo(b.TimestampUtc);
-                return cmp != 0 ? cmp : a.Id.CompareTo(b.Id);
-            });
-            if (loaded.Count > _maxRecords)
-            {
-                loaded.RemoveRange(0, loaded.Count - _maxRecords);
-            }
-            _records.AddRange(loaded);
-            _nextId = maxId + 1;
         }
         catch
         {
-            // 统计文件损坏或无法读取时忽略历史数据
-            _records.Clear();
-            _nextId = 1;
+            // 目录无法读取时忽略历史数据
         }
+
+        // 兼容旧版单文件存储：仅在没有按天文件时导入，随后重命名为 .migrated 避免重复导入
+        var migrateLegacy = false;
+        try
+        {
+            if (File.Exists(_legacyFilePath))
+            {
+                if (!hasDailyFiles)
+                {
+                    var legacyJson = File.ReadAllText(_legacyFilePath, Encoding.UTF8);
+                    var legacyState = JsonSerializer.Deserialize<PersistedState>(legacyJson);
+                    if (legacyState?.Calls is not null)
+                    {
+                        foreach (var item in legacyState.Calls) AppendPersistedCall(loaded, item);
+                    }
+                    migrateLegacy = true;
+                }
+                else
+                {
+                    try { File.Move(_legacyFilePath, _legacyFilePath + ".migrated", overwrite: true); } catch { }
+                }
+            }
+        }
+        catch
+        {
+            // 旧文件损坏或无法读取时忽略
+        }
+
+        loaded.Sort(static (a, b) =>
+        {
+            var cmp = a.TimestampUtc.CompareTo(b.TimestampUtc);
+            return cmp != 0 ? cmp : a.Id.CompareTo(b.Id);
+        });
+
+        var dayKeys = new HashSet<string>(StringComparer.Ordinal);
+        lock (_lock)
+        {
+            _records.Clear();
+            long nextId = 1;
+            foreach (var record in loaded)
+            {
+                var normalized = record with { Id = nextId++ };
+                _records.Add(normalized);
+                dayKeys.Add(GetDayKey(normalized.TimestampUtc));
+            }
+            _nextId = nextId;
+            if (migrateLegacy)
+            {
+                foreach (var dayKey in dayKeys)
+                {
+                    _dirtyDayVersions[dayKey] = ++_dayVersionCounter;
+                }
+            }
+        }
+
+        if (migrateLegacy)
+        {
+            SaveNow();
+            try { File.Move(_legacyFilePath, _legacyFilePath + ".migrated", overwrite: true); } catch { }
+        }
+    }
+
+    private static void AppendPersistedCall(List<ModelCallRecord> loaded, PersistedCall item)
+    {
+        var timestamp = DateTime.SpecifyKind(item.TimestampUtc, DateTimeKind.Utc);
+        loaded.Add(new ModelCallRecord(
+            0,
+            timestamp,
+            NormalizeModel(item.Model),
+            string.IsNullOrWhiteSpace(item.Endpoint) ? EndpointSpeech : item.Endpoint.Trim().ToLowerInvariant(),
+            Math.Max(0, item.InputTokens),
+            Math.Max(0, item.OutputTokens),
+            double.IsFinite(item.LatencyMs) && item.LatencyMs >= 0 ? item.LatencyMs : 0,
+            item.Success));
+    }
+
+    private static PersistedCall ToPersistedCall(ModelCallRecord record)
+    {
+        return new PersistedCall
+        {
+            Id = record.Id,
+            TimestampUtc = record.TimestampUtc,
+            Model = record.Model,
+            Endpoint = record.Endpoint,
+            InputTokens = record.InputTokens,
+            OutputTokens = record.OutputTokens,
+            LatencyMs = record.LatencyMs,
+            Success = record.Success
+        };
     }
 
     private void ScheduleSave()
@@ -426,39 +505,81 @@ public sealed class ModelCallStatsService : IDisposable
     {
         lock (_ioLock)
         {
-            PersistedState snapshot;
-            lock (_lock)
+            bool resetPending;
+            lock (_lock) resetPending = _resetPending;
+            if (resetPending)
             {
-                PruneLocked(DateTime.UtcNow);
-                snapshot = new PersistedState
+                try
                 {
-                    Version = 1,
-                    Calls = [.. _records.Select(record => new PersistedCall
+                    if (Directory.Exists(_storageDirectory))
                     {
-                        Id = record.Id,
-                        TimestampUtc = record.TimestampUtc,
-                        Model = record.Model,
-                        Endpoint = record.Endpoint,
-                        InputTokens = record.InputTokens,
-                        OutputTokens = record.OutputTokens,
-                        LatencyMs = record.LatencyMs,
-                        Success = record.Success
-                    })]
-                };
+                        foreach (var file in Directory.EnumerateFiles(_storageDirectory, "*.json"))
+                        {
+                            try { File.Delete(file); } catch { }
+                        }
+                    }
+                    try { if (File.Exists(_legacyFilePath)) File.Delete(_legacyFilePath); } catch { }
+                }
+                catch
+                {
+                    // 清空失败时保留重置标记，等待下次写入重试
+                }
+                lock (_lock)
+                {
+                    _resetPending = false;
+                }
             }
 
+            var pending = new Dictionary<string, (long Version, List<PersistedCall> Calls)>(StringComparer.Ordinal);
+            lock (_lock)
+            {
+                if (_dirtyDayVersions.Count == 0) return;
+                foreach (var (dayKey, version) in _dirtyDayVersions)
+                {
+                    var dayCalls = _records
+                        .Where(record => string.Equals(GetDayKey(record.TimestampUtc), dayKey, StringComparison.Ordinal))
+                        .Select(ToPersistedCall)
+                        .ToList();
+                    pending[dayKey] = (version, dayCalls);
+                }
+            }
+
+            var writtenKeys = new List<string>();
             try
             {
-                var directory = Path.GetDirectoryName(_storagePath);
-                if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
-                var json = JsonSerializer.Serialize(snapshot, IndentedJsonOptions);
-                var tempPath = _storagePath + ".tmp";
-                File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                File.Move(tempPath, _storagePath, overwrite: true);
+                Directory.CreateDirectory(_storageDirectory);
+                foreach (var (dayKey, entry) in pending)
+                {
+                    var snapshot = new PersistedDailyFile
+                    {
+                        Version = 2,
+                        Date = dayKey,
+                        Calls = entry.Calls
+                    };
+                    var json = JsonSerializer.Serialize(snapshot, IndentedJsonOptions);
+                    var path = Path.Combine(_storageDirectory, dayKey + ".json");
+                    var tempPath = path + ".tmp";
+                    File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                    File.Move(tempPath, path, overwrite: true);
+                    writtenKeys.Add(dayKey);
+                }
             }
             catch
             {
-                // 持久化失败不应影响实时统计
+                // 持久化失败不应影响实时统计；未成功写入的日期保留脏标记
+                return;
+            }
+
+            lock (_lock)
+            {
+                foreach (var dayKey in writtenKeys)
+                {
+                    if (_dirtyDayVersions.TryGetValue(dayKey, out var currentVersion)
+                        && currentVersion == pending[dayKey].Version)
+                    {
+                        _dirtyDayVersions.Remove(dayKey);
+                    }
+                }
             }
         }
     }
@@ -490,6 +611,13 @@ public sealed class ModelCallStatsService : IDisposable
     private sealed class PersistedState
     {
         public int Version { get; set; }
+        public List<PersistedCall> Calls { get; set; } = [];
+    }
+
+    private sealed class PersistedDailyFile
+    {
+        public int Version { get; set; }
+        public string Date { get; set; } = string.Empty;
         public List<PersistedCall> Calls { get; set; } = [];
     }
 

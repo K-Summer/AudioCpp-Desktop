@@ -322,7 +322,7 @@
   "modelstats.reset": "Reset Stats",
   "modelstats.reset_confirm_title": "Reset Model Call Stats",
   "modelstats.reset_confirm_body": "This will clear all model call records (including persisted data) and cannot be undone. Continue?",
-  "modelstats.hint": "Records every /v1/audio/speech and /v1/audio/transcriptions model call: model name, time, input/output tokens, latency and success/failure. Tokens prefer usage from the response and fall back to a unified estimate (1 token per CJK character, ~1 token per 4 ASCII characters; audio at 25 tokens/sec). Records are kept for up to 30 days / 5,000 entries and persisted locally.",
+  "modelstats.hint": "Records every /v1/audio/speech and /v1/audio/transcriptions model call: model name, time, input/output tokens, latency and success/failure. Tokens prefer usage from the response and fall back to a unified estimate (1 token per CJK character, ~1 token per 4 ASCII characters; audio at 25 tokens/sec). Call records have no upper limit and are persisted locally as one file per day.",
   "modelstats.overview.calls": "Total Calls",
   "modelstats.overview.success_rate": "Success Rate",
   "modelstats.overview.tokens": "Total Tokens",

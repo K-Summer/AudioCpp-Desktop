@@ -322,7 +322,7 @@
   "modelstats.reset": "重置统计",
   "modelstats.reset_confirm_title": "重置模型调用统计",
   "modelstats.reset_confirm_body": "将清空全部模型调用记录（含持久化数据），且无法恢复。是否继续？",
-  "modelstats.hint": "记录每次 /v1/audio/speech 与 /v1/audio/transcriptions 模型调用的模型名称、时间、输入/输出 token、响应耗时与成功/失败状态；token 优先采用响应中的 usage，缺失时按统一规则估算（文本 CJK 一字一 token、ASCII 每 4 字符约 1 token；音频 25 token/秒）。记录最多保留 30 天、5000 条，并持久化到本地。",
+  "modelstats.hint": "记录每次 /v1/audio/speech 与 /v1/audio/transcriptions 模型调用的模型名称、时间、输入/输出 token、响应耗时与成功/失败状态；token 优先采用响应中的 usage，缺失时按统一规则估算（文本 CJK 一字一 token、ASCII 每 4 字符约 1 token；音频 25 token/秒）。调用记录不设上限，按天分文件持久化到本地。",
   "modelstats.overview.calls": "总调用次数",
   "modelstats.overview.success_rate": "成功率",
   "modelstats.overview.tokens": "总 Token 消耗",
