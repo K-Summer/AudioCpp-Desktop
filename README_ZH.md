@@ -24,6 +24,7 @@
   - 内置 6 款 TTS 模型（`M5-TTS`、`Qwen3-TTS 0.6B / 1.7B`、`CosyVoice 3`、`VoxCPM 2`、`IndexTTS 2.5`）与 2 款 ASR 语音识别模型（`Fun-ASR-Nano 2512`、`Qwen3-ASR 0.6B`）。
   - 支持 **魔搭 ModelScope 国内镜像**（`ziansoft/audiocpp-tts-gguf`，免梯直连）与 **HuggingFace 官方源** 断点续传下载，下载完成自动校验 `GGUF` 文件头。
   - 支持自定义模型目录与音色目录，跨盘共享大文件无需重复拷贝。
+  - **GGUF 内嵌 spec 自动识别**：放入模型目录（单文件或每模型一个子目录）的任意 audio.cpp GGUF 会优先从内嵌 `audiocpp.model_spec.*` 元数据、缺失时从同目录 `model_spec.json` / `config.json` 侧车文件识别家族、任务与支持的请求参数，上游新增模型无需更新客户端即可使用；多 GGUF 子目录优先选择带内嵌 spec 的主模型，无元数据时保留原有文件名启发式回退。
 - **参考音色库与内置 ASR 自动听写**
   - 表格化管理 `voice-library/` 中的 `.wav` 参考音频和 `prompt_text`，支持在线试听；导入 `.mp3`/`.m4a`/`.flac` 时若本机有 `ffmpeg` 会自动转码为 24 kHz 单声道 `.wav`。
   - 支持调用本地 `Fun-ASR-Nano` 或 `Qwen3-ASR` 一键自动识别参考音频文本并保存。

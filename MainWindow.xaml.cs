@@ -20,10 +20,11 @@ public partial class MainWindow : Window
     private readonly string _settingsPath = Path.Combine(AppContext.BaseDirectory, "gui_settings.json");
     private readonly ServerManager _server = new();
     private readonly ModelDownloader _downloader = new();
-    private readonly Dictionary<string, CancellationTokenSource> _downloadTokens = new();
+    private readonly Dictionary<string, CancellationTokenSource> _downloadTokens = [];
     private readonly ObservableCollection<ModelEntry> _catalog = new(ModelCatalog.CreateDefaultCatalog());
-    private readonly ObservableCollection<InstalledModelInfo> _installedModels = new();
-    private readonly ObservableCollection<VoiceItem> _voices = new();
+    private readonly ObservableCollection<InstalledModelInfo> _installedModels = [];
+    private readonly ObservableCollection<VoiceItem> _voices = [];
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
 
     private GuiSettings _settings = new();
     private Forms.NotifyIcon? _trayIcon;
@@ -338,7 +339,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            var json = JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true });
+            var json = JsonSerializer.Serialize(_settings, IndentedJsonOptions);
             File.WriteAllText(_settingsPath, json);
         }
         catch

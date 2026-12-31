@@ -24,6 +24,7 @@
   - Built-in catalog of 6 TTS models (`M5-TTS`, `Qwen3-TTS 0.6B / 1.7B`, `CosyVoice 3`, `VoxCPM 2`, `IndexTTS 2.5`) + 2 ASR models (`Fun-ASR-Nano 2512`, `Qwen3-ASR 0.6B`).
   - Resumable HTTP downloads from **HuggingFace** (`audio-cpp/audio.cpp-gguf`) or **ModelScope China Mirror** (`ziansoft/audiocpp-tts-gguf`) with automatic `GGUF` magic header validation.
   - Supports customizable model folder paths across drives without duplicating large files.
+  - **Automatic GGUF Spec Detection**: any audio.cpp GGUF in the models folder (flat file or per-model subfolder) is identified from its embedded `audiocpp.model_spec.*` metadata or sidecar `model_spec.json` / `config.json` (family, task and supported request options), so new upstream models work without a client update; multi-GGUF subfolders prefer the model carrying an embedded spec, and filename heuristics remain as fallback when no metadata is present.
 - **Voice Library & Built-in ASR Auto-Transcribe**
   - Manage `.wav` reference voices and edit `prompt_text` in a table, preview audio, auto-convert `.mp3`/`.m4a`/`.flac` to 24 kHz mono `.wav` via `ffmpeg`, and auto-transcribe reference transcripts using local `Fun-ASR-Nano` or `Qwen3-ASR`.
 - **Extensible JSON Language Packs**
