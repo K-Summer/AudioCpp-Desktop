@@ -576,16 +576,41 @@ public partial class MainWindow : Window
 
     private void CopyLanUrl_Click(object sender, RoutedEventArgs e)
     {
-        System.Windows.Clipboard.SetText(TxtLanUrl.Text);
+        if (!TrySetClipboardText(TxtLanUrl.Text))
+        {
+            AppendLog(L10n.Format("msg.copy_failed", TxtLanUrl.Text));
+            return;
+        }
         AppendLog($"[INFO] Copied URL: {TxtLanUrl.Text}");
     }
 
     private void CopyModelId_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is System.Windows.Controls.Button { Tag: string id })
+        if (sender is not System.Windows.Controls.Button { Tag: string id }) return;
+        // 剪贴板可能被输入法/剪贴板管理工具短暂占用，使用有限重试并捕获异常，
+        // 避免 WPF 默认长重试后抛出 COMException 导致界面卡顿甚至未处理异常退出。
+        if (!TrySetClipboardText(id))
         {
-            System.Windows.Clipboard.SetText(id);
-            AppendLog($"[INFO] Copied Model ID: {id}");
+            AppendLog(L10n.Format("msg.copy_failed", id));
+            return;
+        }
+        AppendLog($"[INFO] Copied Model ID: {id}");
+    }
+
+    private static bool TrySetClipboardText(string text)
+    {
+        try
+        {
+            var data = new Forms.DataObject();
+            data.SetText(text);
+            // 使用 WinForms 剪贴板重载限制重试次数（3 次 × 20ms），
+            // 剪贴板被输入法/剪贴板工具占用时快速失败并提示，避免长时间卡住 UI 或抛出未处理异常退出
+            Forms.Clipboard.SetDataObject(data, true, 3, 20);
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 

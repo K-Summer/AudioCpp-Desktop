@@ -107,6 +107,7 @@
   "msg.start_failed_body": "服务未能成功启动，请查看底部「实时服务日志」了解原因。",
   "msg.server_stopped_title": "服务未运行",
   "msg.start_server_first": "请先点击右上角「▶ 启动服务」。",
+  "msg.copy_failed": "[WARN] 复制失败（剪贴板被其他程序占用），请稍后重试：{0}",
   "msg.select_model_text": "请选择模型并输入试听文本。",
   "msg.synth_failed": "合成失败",
   "msg.already_installed": "模型 {0} 已存在于模型目录。",

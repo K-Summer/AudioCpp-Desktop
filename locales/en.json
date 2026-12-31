@@ -107,6 +107,7 @@
   "msg.start_failed_body": "Server failed to start. Check the live logs below for details.",
   "msg.server_stopped_title": "Server Stopped",
   "msg.start_server_first": "Please click 'Start Server' first.",
+  "msg.copy_failed": "[WARN] Copy failed (clipboard is in use by another application). Please try again: {0}",
   "msg.select_model_text": "Please choose a model and enter text to synthesize.",
   "msg.synth_failed": "Synthesis Failed",
   "msg.already_installed": "Model {0} is already installed.",
