@@ -36,6 +36,7 @@
   "test.synthesizing": "Synthesizing...",
   "logs.title": "Live Server Logs",
   "logs.clear": "Clear Logs",
+  "logs.level": "Min level:",
   "models.source": "Source:",
   "models.source_ms": "ModelScope China Mirror (Fast in CN)",
   "models.source_hf": "HuggingFace Official (Global)",

@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using AudioCppDesktop.Models;
 using AudioCppDesktop.Services;
@@ -38,6 +39,28 @@ public partial class MainWindow : Window
     private string _lastDefaultTestText = string.Empty;
     private EventWaitHandle? _restoreWindowEvent;
     private CancellationTokenSource? _restoreListenerCts;
+    private readonly List<LogEntry> _logEntries = [];
+    private LogLevel _minLogLevel = LogLevel.Info;
+    private const int MaxLogEntries = 2000;
+
+    // 日志级别配色：深色日志面板上的级别徽标、左侧色条与正文颜色
+    private static readonly SolidColorBrush LogTimestampBrush = CreateLogBrush(0x64, 0x74, 0x8B);
+    private static readonly SolidColorBrush LogDebugAccentBrush = CreateLogBrush(0x94, 0xA3, 0xB8);
+    private static readonly SolidColorBrush LogDebugBadgeForeground = CreateLogBrush(0xE2, 0xE8, 0xF0);
+    private static readonly SolidColorBrush LogDebugBadgeBackground = CreateLogBrush(0x1E, 0x29, 0x3B);
+    private static readonly SolidColorBrush LogDebugMessageBrush = CreateLogBrush(0xCB, 0xD5, 0xE1);
+    private static readonly SolidColorBrush LogInfoAccentBrush = CreateLogBrush(0x38, 0xBD, 0xF8);
+    private static readonly SolidColorBrush LogInfoBadgeForeground = CreateLogBrush(0xE0, 0xF2, 0xFE);
+    private static readonly SolidColorBrush LogInfoBadgeBackground = CreateLogBrush(0x07, 0x59, 0x85);
+    private static readonly SolidColorBrush LogInfoMessageBrush = CreateLogBrush(0xE2, 0xE8, 0xF0);
+    private static readonly SolidColorBrush LogWarnAccentBrush = CreateLogBrush(0xFB, 0xBF, 0x24);
+    private static readonly SolidColorBrush LogWarnBadgeForeground = CreateLogBrush(0xFE, 0xF3, 0xC7);
+    private static readonly SolidColorBrush LogWarnBadgeBackground = CreateLogBrush(0x92, 0x40, 0x0E);
+    private static readonly SolidColorBrush LogWarnMessageBrush = CreateLogBrush(0xFD, 0xE6, 0x8A);
+    private static readonly SolidColorBrush LogErrorAccentBrush = CreateLogBrush(0xF8, 0x71, 0x71);
+    private static readonly SolidColorBrush LogErrorBadgeForeground = CreateLogBrush(0xFE, 0xE2, 0xE2);
+    private static readonly SolidColorBrush LogErrorBadgeBackground = CreateLogBrush(0x99, 0x1B, 0x1B);
+    private static readonly SolidColorBrush LogErrorMessageBrush = CreateLogBrush(0xFE, 0xCA, 0xCA);
 
     public MainWindow()
     {
@@ -170,6 +193,7 @@ public partial class MainWindow : Window
         BtnTestSpeak.Content = L10n.Get("test.speak");
 
         LblLiveLogs.Text = L10n.Get("logs.title");
+        LblLogLevel.Text = L10n.Get("logs.level");
         BtnClearLogs.Content = L10n.Get("logs.clear");
 
         LblDlSource.Text = L10n.Get("models.source");
@@ -357,6 +381,15 @@ public partial class MainWindow : Window
         TxtMaxModels.Text = _settings.MaxLoadedModels.ToString();
         ChkCrossLingual.IsChecked = _settings.CrossLingualMode;
         ChkMinimizeToTray.IsChecked = _settings.MinimizeToTrayOnClose;
+        var savedLogLevel = LogLevels.ParseSetting(_settings.LogLevel);
+        _minLogLevel = savedLogLevel;
+        CmbLogLevel.SelectedIndex = savedLogLevel switch
+        {
+            LogLevel.Debug => 0,
+            LogLevel.Warn => 2,
+            LogLevel.Error => 3,
+            _ => 1
+        };
         UpdateLanUrlBox();
     }
 
@@ -369,6 +402,7 @@ public partial class MainWindow : Window
         if (int.TryParse(TxtMaxModels.Text.Trim(), out var maxM) && maxM is >= 1 and <= 8) _settings.MaxLoadedModels = maxM;
         _settings.CrossLingualMode = ChkCrossLingual.IsChecked == true;
         _settings.MinimizeToTrayOnClose = ChkMinimizeToTray.IsChecked == true;
+        _settings.LogLevel = LogLevels.ToSettingValue(_minLogLevel);
         UpdateLanUrlBox();
         SaveSettings();
     }
@@ -459,12 +493,88 @@ public partial class MainWindow : Window
 
     private void AppendLog(string line)
     {
-        TxtLogs.AppendText($"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}");
-        if (TxtLogs.Text.Length > 80_000)
+        var level = LogLevels.Detect(line);
+        var entry = new LogEntry(DateTime.Now, level, line);
+        _logEntries.Add(entry);
+        if (_logEntries.Count > MaxLogEntries)
         {
-            TxtLogs.Text = TxtLogs.Text[^40_000..];
+            // 超出历史上限时截断前一半并整体重建，保证筛选与文档内容一致
+            _logEntries.RemoveRange(0, MaxLogEntries / 2);
+            RenderLogs();
+        }
+        else if (level >= _minLogLevel)
+        {
+            TxtLogs.Document.Blocks.Add(BuildLogParagraph(entry));
+            TxtLogs.ScrollToEnd();
+        }
+    }
+
+    private void LogLevel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.ComboBox { SelectedItem: ComboBoxItem { Tag: string tag } })
+        {
+            _minLogLevel = LogLevels.ParseSetting(tag);
+            _settings.LogLevel = LogLevels.ToSettingValue(_minLogLevel);
+            RenderLogs();
+            if (!_initializing)
+            {
+                SaveSettings();
+            }
+        }
+    }
+
+    private void RenderLogs()
+    {
+        TxtLogs.Document.Blocks.Clear();
+        foreach (var entry in _logEntries)
+        {
+            if (entry.Level < _minLogLevel) continue;
+            TxtLogs.Document.Blocks.Add(BuildLogParagraph(entry));
         }
         TxtLogs.ScrollToEnd();
+    }
+
+    private static Paragraph BuildLogParagraph(LogEntry entry)
+    {
+        var (accent, badgeForeground, badgeBackground, messageBrush) = GetLogPalette(entry.Level);
+        var (badge, remainder) = LogLevels.SplitBadge(entry.Level, entry.Message);
+        var paragraph = new Paragraph
+        {
+            Margin = new Thickness(0),
+            Padding = new Thickness(6, 1, 0, 1),
+            BorderBrush = accent,
+            BorderThickness = new Thickness(2, 0, 0, 0),
+            LineHeight = 17,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight
+        };
+        paragraph.Inlines.Add(new Run($"[{entry.Timestamp:HH:mm:ss}] ") { Foreground = LogTimestampBrush });
+        paragraph.Inlines.Add(new Run(badge)
+        {
+            Foreground = badgeForeground,
+            Background = badgeBackground,
+            FontWeight = FontWeights.SemiBold
+        });
+        paragraph.Inlines.Add(new Run(remainder) { Foreground = messageBrush });
+        return paragraph;
+    }
+
+    private static (System.Windows.Media.Brush Accent, System.Windows.Media.Brush BadgeForeground,
+        System.Windows.Media.Brush BadgeBackground, System.Windows.Media.Brush Message) GetLogPalette(LogLevel level)
+    {
+        return level switch
+        {
+            LogLevel.Debug => (LogDebugAccentBrush, LogDebugBadgeForeground, LogDebugBadgeBackground, LogDebugMessageBrush),
+            LogLevel.Warn => (LogWarnAccentBrush, LogWarnBadgeForeground, LogWarnBadgeBackground, LogWarnMessageBrush),
+            LogLevel.Error => (LogErrorAccentBrush, LogErrorBadgeForeground, LogErrorBadgeBackground, LogErrorMessageBrush),
+            _ => (LogInfoAccentBrush, LogInfoBadgeForeground, LogInfoBadgeBackground, LogInfoMessageBrush)
+        };
+    }
+
+    private static SolidColorBrush CreateLogBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
     }
 
     private void SettingsInput_Changed(object sender, RoutedEventArgs e) => ReadSettingsFromUi();
@@ -589,7 +699,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ClearLogs_Click(object sender, RoutedEventArgs e) => TxtLogs.Clear();
+    private void ClearLogs_Click(object sender, RoutedEventArgs e)
+    {
+        _logEntries.Clear();
+        TxtLogs.Document.Blocks.Clear();
+    }
 
     private async void TestSpeak_Click(object sender, RoutedEventArgs e)
     {

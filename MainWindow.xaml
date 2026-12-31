@@ -190,12 +190,24 @@
                             </Grid.RowDefinitions>
                             <DockPanel Grid.Row="0" Margin="0,0,0,8">
                                 <TextBlock x:Name="LblLiveLogs" Text="实时服务日志" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
-                                <Button x:Name="BtnClearLogs" DockPanel.Dock="Right" HorizontalAlignment="Right" Content="清空日志" Style="{StaticResource SecondaryButton}" Padding="10,3" FontSize="12" Click="ClearLogs_Click"/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="LblLogLevel" Text="最低级别：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,6,0"/>
+                                    <ComboBox x:Name="CmbLogLevel" Width="96" Height="26" VerticalContentAlignment="Center" Margin="0,0,8,0"
+                                              SelectionChanged="LogLevel_SelectionChanged">
+                                        <ComboBoxItem Content="DEBUG" Tag="Debug"/>
+                                        <ComboBoxItem Content="INFO" Tag="Info"/>
+                                        <ComboBoxItem Content="WARN" Tag="Warn"/>
+                                        <ComboBoxItem Content="ERROR" Tag="Error"/>
+                                    </ComboBox>
+                                    <Button x:Name="BtnClearLogs" Content="清空日志" Style="{StaticResource SecondaryButton}" Padding="10,3" FontSize="12" Click="ClearLogs_Click"/>
+                                </StackPanel>
                             </DockPanel>
-                            <TextBox x:Name="TxtLogs" Grid.Row="1" IsReadOnly="True" TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                     Background="#0F172A" Foreground="#E2E8F0" BorderThickness="0" Padding="10"
-                                     FontFamily="Consolas" FontSize="12"/>
+                            <RichTextBox x:Name="TxtLogs" Grid.Row="1" IsReadOnly="True" IsDocumentEnabled="False"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                         Background="#0F172A" Foreground="#E2E8F0" BorderThickness="0" Padding="10"
+                                         FontFamily="Consolas" FontSize="12">
+                                <FlowDocument PagePadding="0" FontFamily="Consolas" FontSize="12"/>
+                            </RichTextBox>
                         </Grid>
                     </Border>
                 </Grid>

@@ -36,6 +36,7 @@
   "test.synthesizing": "合成中...",
   "logs.title": "实时服务日志",
   "logs.clear": "清空日志",
+  "logs.level": "最低级别：",
   "models.source": "下载源：",
   "models.source_ms": "魔搭 ModelScope 国内镜像（推荐）",
   "models.source_hf": "HuggingFace 官方源（海外直连）",
