@@ -45,8 +45,8 @@
 
 前往 [GitHub Releases](https://github.com/sipeter/AudioCpp-Desktop/releases) 页面下载：
 
-- **`AudioCpp-Desktop-AllInOne-v0.1.3-win-x64-cuda12.7z`**（推荐）：开箱即用一键整合包，内置 `AudioCpp-Desktop.exe`、`locales/`、`audio.cpp v0.9.9` 以及精简 CUDA 12 / CPU 运行库（无需安装 Python、.NET 运行库或 CUDA Toolkit）。
-- **`AudioCpp-Desktop-v0.1.3-win-x64.zip`**：仅包含零依赖桌面控制台 EXE 与语言包（适合已有 `audio.cpp` 运行程序的用户）。
+- **`AudioCpp-Desktop-AllInOne-v0.1.4-win-x64-cuda12.7z`**（推荐）：开箱即用一键整合包，内置 `AudioCpp-Desktop.exe`、`locales/`、`audio.cpp v0.9.10-fix` 以及精简 CUDA 12 / CPU 运行库（无需安装 Python、.NET 运行库或 CUDA Toolkit）。
+- **`AudioCpp-Desktop-v0.1.4-win-x64.zip`**：仅包含零依赖桌面控制台 EXE 与语言包（适合已有 `audio.cpp` 运行程序的用户）。
 
 ### 使用环境变量指定 audio.cpp 运行目录与数据目录（可选）
 
