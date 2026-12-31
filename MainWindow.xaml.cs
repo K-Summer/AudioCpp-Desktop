@@ -775,7 +775,7 @@ public partial class MainWindow : Window
         foreach (var (control, _) in DataSourceBindings()) control.ItemsSource = null;
     }
 
-    private void AttachPushTimer(System.Windows.Threading.DispatcherTimer timer, Action refresh)
+    private static void AttachPushTimer(System.Windows.Threading.DispatcherTimer timer, Action refresh)
     {
         timer.Tick += (_, _) =>
         {
@@ -785,7 +785,7 @@ public partial class MainWindow : Window
     }
 
     // 事件驱动节流：定时器窗口内只触发一次刷新，随后由每秒定时器继续校准
-    private void ScheduleThrottledRefresh(System.Windows.Threading.DispatcherTimer timer, Action refresh)
+    private void ScheduleThrottledRefresh(System.Windows.Threading.DispatcherTimer timer)
     {
         if (_lightweight || _isShuttingDown) return;
         if (timer.IsEnabled) return;
@@ -915,7 +915,7 @@ public partial class MainWindow : Window
 
     private void ScheduleDeviceUsageRefresh()
     {
-        ScheduleThrottledRefresh(_deviceUsagePushTimer, RefreshDeviceUsage);
+        ScheduleThrottledRefresh(_deviceUsagePushTimer);
     }
 
     private void RefreshDeviceUsage()
@@ -1190,7 +1190,7 @@ public partial class MainWindow : Window
 
     private void ScheduleModelStatsRefresh()
     {
-        ScheduleThrottledRefresh(_modelStatsPushTimer, RefreshModelStats);
+        ScheduleThrottledRefresh(_modelStatsPushTimer);
     }
 
     private (DateTime? FromUtc, DateTime? ToUtc) ResolveModelStatsRange()

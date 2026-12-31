@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using AudioCppDesktop.Services;
@@ -211,6 +212,7 @@ public sealed class VoiceItem : INotifyPropertyChanged
     public required string Name { get; init; }
     public required string FilePath { get; init; }
     public required string SizeText { get; init; }
+    [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "XAML 数据绑定需要实例属性")]
     public string RenameLabel => L10n.Get("voices.rename");
 
     public string PromptText
