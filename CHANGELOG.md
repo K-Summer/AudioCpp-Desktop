@@ -2,6 +2,14 @@
 
 [简体中文介绍](README_ZH.md) · [English overview](README.md)
 
+## 0.1.4
+
+- 整合包内置语音推理引擎升级至 `audio.cpp v0.9.10-fix`，运行目录体积显著精简，并同步更新全套模型配置。
+- 修复 `IndexTTS 2.5` 在纯数字、小数、日期、百分比等无英文字母文本下误判为英文朗读的问题（默认按中文自然朗读，含英文内容仍保持英文），并支持通过请求中的 `language` 参数手动指定朗读语言。
+
+- Upgraded the bundled inference engine in the AllInOne package to `audio.cpp v0.9.10-fix` with a significantly smaller runtime footprint and updated model definitions.
+- Fixed `IndexTTS 2.5` automatic language detection so pure numbers, decimals, dates, and percentages are read in Chinese by default while English/mixed phrases remain English, and honored the top-level `language` request parameter.
+
 ## 0.1.3
 
 - 服务运行参数新增「跨语种克隆模式（去口音）」开关：开启后自动为 `Qwen3-TTS` 启用纯声纹向量模式（`x_vector_only_mode=true`，消除跨语种口音串味且免填参考文本）、为 `CosyVoice 3` 切换 `cross_lingual` 模板，同时保持 `IndexTTS 2.5` / `VoxCPM 2` 原生跨语种兼容；服务运行中切换该开关时自动无缝重载配置立即生效，所有 OpenAI TTS 客户端无需修改。

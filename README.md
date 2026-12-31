@@ -33,8 +33,8 @@
 
 Go to [GitHub Releases](https://github.com/sipeter/AudioCpp-Desktop/releases):
 
-- **`AudioCpp-Desktop-AllInOne-v0.1.3-win-x64-cuda12.7z`** (Recommended): Ready-to-run Windows x64 bundle including `AudioCpp-Desktop.exe`, `locales/`, `audio.cpp v0.9.9`, and minimal CUDA 12 / CPU runtime (no Python, .NET, or CUDA Toolkit installation required).
-- **`AudioCpp-Desktop-v0.1.3-win-x64.zip`**: Standalone zero-dependency Windows GUI + `locales/` only (for users who already have `audio.cpp` binaries).
+- **`AudioCpp-Desktop-AllInOne-v0.1.4-win-x64-cuda12.7z`** (Recommended): Ready-to-run Windows x64 bundle including `AudioCpp-Desktop.exe`, `locales/`, `audio.cpp v0.9.10-fix`, and minimal CUDA 12 / CPU runtime (no Python, .NET, or CUDA Toolkit installation required).
+- **`AudioCpp-Desktop-v0.1.4-win-x64.zip`**: Standalone zero-dependency Windows GUI + `locales/` only (for users who already have `audio.cpp` binaries).
 
 ## Build from Source
 
