@@ -26,6 +26,8 @@
   - Supports customizable model folder paths across drives without duplicating large files.
 - **Voice Library & Built-in ASR Auto-Transcribe**
   - Manage `.wav` reference voices and edit `prompt_text` in a table, preview audio, auto-convert `.mp3`/`.m4a`/`.flac` to 24 kHz mono `.wav` via `ffmpeg`, and auto-transcribe reference transcripts using local `Fun-ASR-Nano` or `Qwen3-ASR`.
+- **Quick Local Test with Auto-Start & RTF**
+  - The quick test button starts the server automatically when it is not running, shows each stage (starting server / synthesizing / playing), and displays the real-time factor (RTF) with audio duration and synthesis time.
 - **Extensible JSON Language Packs**
   - Ships with `locales/en.json` and `locales/zh.json` (embedded fallback + external override). Drop any new `locales/<code>.json` file next to the executable to add a new language immediately.
 

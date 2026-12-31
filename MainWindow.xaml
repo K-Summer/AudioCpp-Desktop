@@ -170,6 +170,7 @@
                                 <ColumnDefinition Width="150"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="LblTestModel" Grid.Column="0" Text="快捷试听  模型：" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0"/>
                             <ComboBox x:Name="CmbTestModel" Grid.Column="1" Height="28" VerticalContentAlignment="Center" Margin="0,0,10,0"/>
@@ -177,7 +178,9 @@
                             <ComboBox x:Name="CmbTestVoice" Grid.Column="3" Height="28" VerticalContentAlignment="Center" Margin="0,0,10,0"/>
                             <TextBox x:Name="TxtTestInput" Grid.Column="4" Height="28" VerticalContentAlignment="Center" Padding="8,0" Margin="0,0,10,0"
                                      Text="你好，欢迎使用 CloneTTS 电脑端音频合成服务。"/>
-                            <Button x:Name="BtnTestSpeak" Grid.Column="5" Content="🔊 合成试听" Style="{StaticResource PrimaryButton}" Padding="14,5" Click="TestSpeak_Click"/>
+                            <TextBlock x:Name="LblTestRtf" Grid.Column="5" Foreground="{StaticResource TextSecondary}" Margin="0,0,10,0"
+                                       FontWeight="SemiBold" Visibility="Collapsed" VerticalAlignment="Center"/>
+                            <Button x:Name="BtnTestSpeak" Grid.Column="6" Content="🔊 合成试听" Style="{StaticResource PrimaryButton}" Padding="14,5" MinWidth="108" Click="TestSpeak_Click"/>
                         </Grid>
                     </Border>
 
