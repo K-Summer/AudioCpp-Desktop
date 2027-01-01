@@ -1438,6 +1438,7 @@ public partial class MainWindow : Window
         }
     }
 
+    // P/Invoke 参数名称与原生签名保持一致，便于对照文档排查问题
     [LibraryImport("user32.dll")]
     private static partial IntPtr SetCursor(IntPtr hCursor);
 

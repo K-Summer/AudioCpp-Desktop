@@ -105,6 +105,7 @@ $env:AUDIOCPP_VOICE_DIR = "E:\voice-library"
 | 413 | `request_too_large` | 请求体超过 8 MiB |
 | 500 | `mp3_encoding_failed` | ffmpeg 转码失败、超时或输出未通过 MP3 格式校验 |
 | 502 | `mp3_upstream_error` / `mp3_upstream_invalid_response` | 读取后端响应失败或后端未返回 WAV |
+| 504 | `generation_timeout` | 非流式语音生成超过按同模型近期输入 token 与 RTF 预测的超时阈值：网关中止请求，并自动重启服务、重新加载触发超时的模型后执行一次自动测试 |
 | 503 | `mp3_encoder_unavailable` | 未找到 `ffmpeg.exe` 或其缺少 `libmp3lame` 编码器 |
 
 后端业务错误（如 `unknown model id`、模型加载失败）会原样透传，不改变其状态码与错误体。桌面端转码异常使用相同的错误类别（`MediaErrorKind`），界面与日志显示本地化错误提示。

@@ -105,6 +105,7 @@ The desktop app and the API share one converter (`Services/MediaConverter.cs`) a
 | 413 | `request_too_large` | Request body exceeds 8 MiB |
 | 500 | `mp3_encoding_failed` | ffmpeg failed/timed out or its output did not pass MP3 validation |
 | 502 | `mp3_upstream_error` / `mp3_upstream_invalid_response` | Failed to read the backend response or backend did not return WAV |
+| 504 | `generation_timeout` | Non-streaming speech generation exceeded the timeout predicted from recent input tokens and RTF for the same model: the gateway aborts the request, automatically restarts the server, reloads the timed-out model and runs an automatic self-test |
 | 503 | `mp3_encoder_unavailable` | `ffmpeg.exe` or its `libmp3lame` encoder is unavailable |
 
 Backend business errors (such as `unknown model id` or model load failures) are passed through unchanged, preserving their status code and body. Desktop conversion failures use the same categories (`MediaErrorKind`) and display localized messages in the UI and logs.

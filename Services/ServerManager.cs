@@ -26,6 +26,12 @@ public sealed class ServerManager : IDisposable
     // 当前生效的分类型常驻上限，用于在切换模型前主动释放同类型旧模型
     private int _maxLoadedTts;
     private int _maxLoadedAsr;
+    private readonly TtsGenerationWatchdog _generationWatchdog;
+    // 记录最近一次成功启动服务时的参数，供生成超时后自动重启并恢复模型使用
+    private string? _lastStartRoot;
+    private string? _lastStartModelsDir;
+    private string? _lastStartVoiceDir;
+    private GuiSettings? _lastStartSettings;
     private readonly object _lock = new();
 
     // 后端 audio.cpp 仅监听回环内部端口，该端口供桌面端直接调用与健康探测使用
@@ -46,6 +52,10 @@ public sealed class ServerManager : IDisposable
         DeviceUsage = new DeviceUsageService();
         ModelCallStats = new ModelCallStatsService();
         _slotManager = new ModelSlotManager(_http, line => LogReceived?.Invoke(line));
+        _generationWatchdog = new TtsGenerationWatchdog(
+            ModelCallStats,
+            line => LogReceived?.Invoke(line),
+            RecoverFromGenerationTimeoutAsync);
     }
 
     /// <summary>公共 API 入口的设备用量统计服务（按客户端 IP 归并，按天滚动持久化）。</summary>
@@ -897,7 +907,8 @@ public sealed class ServerManager : IDisposable
                 line => LogReceived?.Invoke(line),
                 runtimeRoot,
                 DeviceUsage,
-                ModelCallStats);
+                ModelCallStats,
+                _generationWatchdog);
         }
         catch (Exception ex)
         {
@@ -921,6 +932,10 @@ public sealed class ServerManager : IDisposable
         {
             _forwarder = forwarder;
             _internalPort = internalPort;
+            _lastStartRoot = runtimeRoot;
+            _lastStartModelsDir = modelsDir;
+            _lastStartVoiceDir = voiceDir;
+            _lastStartSettings = settings;
         }
 
         var ttsLimit = ResolveMaxLoadedTts(settings);
@@ -1113,6 +1128,125 @@ public sealed class ServerManager : IDisposable
             LogReceived?.Invoke(
                 $"[HTTP<-] {status} contentType={contentType} bytes={audioBytes.Length} ({audioBytes.Length / 1024.0:F1} KB) ({sw.ElapsedMilliseconds} ms)");
             return audioBytes;
+        }
+    }
+
+    /// <summary>
+    /// 生成超时后的自动恢复流程：重启后端服务、等待端口就绪，
+    /// 再用触发超时的模型与短文本进行一次内部测试以重新加载模型并验证推理链路。
+    /// </summary>
+    private async Task RecoverFromGenerationTimeoutAsync(string? modelId, string? probePayloadJson)
+    {
+        string? root, modelsDir, voiceDir;
+        GuiSettings? settings;
+        lock (_lock)
+        {
+            root = _lastStartRoot;
+            modelsDir = _lastStartModelsDir;
+            voiceDir = _lastStartVoiceDir;
+            settings = _lastStartSettings;
+        }
+        if (root is null || modelsDir is null || voiceDir is null || settings is null)
+        {
+            LogReceived?.Invoke(L10n.Get("msg.watchdog_no_start_args"));
+            return;
+        }
+
+        var modelLabel = string.IsNullOrWhiteSpace(modelId) ? "unknown" : modelId;
+        LogReceived?.Invoke(L10n.Format("msg.watchdog_restarting", modelLabel));
+        try
+        {
+            Stop(silent: true);
+            await Task.Delay(300).ConfigureAwait(false);
+            var ok = await StartAsync(root, modelsDir, voiceDir, settings).ConfigureAwait(false);
+            if (!ok || !IsRunning)
+            {
+                RunningStateChanged?.Invoke(false);
+                LogReceived?.Invoke(L10n.Get("msg.watchdog_restart_failed"));
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(modelId) || string.IsNullOrWhiteSpace(probePayloadJson))
+            {
+                LogReceived?.Invoke(L10n.Get("msg.watchdog_test_skipped"));
+                return;
+            }
+            await RunRecoveryProbeAsync(modelId, probePayloadJson).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogReceived?.Invoke(L10n.Format("msg.watchdog_recovery_failed", ex.Message));
+        }
+    }
+
+    /// <summary>
+    /// 直接请求后端内部端口执行恢复测试：使用与原请求相同的模型/音色等参数和短文本，
+    /// 成功后模型已重新加载，同时把测试记录写入模型调用统计。
+    /// </summary>
+    private async Task RunRecoveryProbeAsync(string modelId, string probePayloadJson)
+    {
+        var port = ActiveInternalPort;
+        if (port <= 0)
+        {
+            LogReceived?.Invoke(L10n.Get("msg.watchdog_test_skipped"));
+            return;
+        }
+
+        var url = $"http://127.0.0.1:{port}/v1/audio/speech";
+        var sw = Stopwatch.StartNew();
+        LogReceived?.Invoke(L10n.Format("msg.watchdog_test_start", modelId));
+
+        long probeInputTokens = 0;
+        try
+        {
+            using var doc = JsonDocument.Parse(probePayloadJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("input", out var inputElement)
+                && inputElement.ValueKind == JsonValueKind.String)
+            {
+                probeInputTokens = ModelCallTokenEstimator.EstimateTextTokens(inputElement.GetString());
+            }
+        }
+        catch
+        {
+            // 测试载荷解析失败不影响后续请求，token 按 0 记录
+        }
+
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            using var content = new StringContent(probePayloadJson, Encoding.UTF8, "application/json");
+            using var resp = await _http.PostAsync(url, content, timeout.Token).ConfigureAwait(false);
+            var audioBytes = await resp.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
+            var elapsedMs = sw.Elapsed.TotalMilliseconds;
+            if (!resp.IsSuccessStatusCode)
+            {
+                LogReceived?.Invoke(L10n.Format("msg.watchdog_test_failed", modelId, (int)resp.StatusCode, sw.Elapsed.TotalSeconds));
+                ModelCallStats.Add(modelId, ModelCallStatsService.EndpointSpeech,
+                    probeInputTokens, 0, elapsedMs, success: false);
+                return;
+            }
+
+            var audioSeconds = 0.0;
+            if (WavDurationInspector.TryGetDurationSeconds(audioBytes, out var seconds) && seconds > 0)
+            {
+                audioSeconds = seconds;
+            }
+            LogReceived?.Invoke(L10n.Format(
+                "msg.watchdog_test_ok", modelId, audioBytes.Length / 1024.0, sw.Elapsed.TotalSeconds, audioSeconds));
+            ModelCallStats.Add(modelId, ModelCallStatsService.EndpointSpeech,
+                probeInputTokens, ModelCallTokenEstimator.EstimateAudioTokens(audioSeconds), elapsedMs, success: true);
+        }
+        catch (OperationCanceledException)
+        {
+            LogReceived?.Invoke(L10n.Format("msg.watchdog_test_failed", modelId, 0, sw.Elapsed.TotalSeconds));
+            ModelCallStats.Add(modelId, ModelCallStatsService.EndpointSpeech,
+                probeInputTokens, 0, sw.Elapsed.TotalMilliseconds, success: false);
+        }
+        catch (Exception ex)
+        {
+            LogReceived?.Invoke(L10n.Format("msg.watchdog_test_failed_detail", modelId, ex.Message));
+            ModelCallStats.Add(modelId, ModelCallStatsService.EndpointSpeech,
+                probeInputTokens, 0, sw.Elapsed.TotalMilliseconds, success: false);
         }
     }
 

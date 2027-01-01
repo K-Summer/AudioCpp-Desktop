@@ -351,6 +351,33 @@ public sealed class ModelCallStatsService : IDisposable
         }
     }
 
+    /// <summary>
+    /// 获取指定模型最近成功的 TTS 调用记录（时间倒序），供生成超时预测器估算下一次耗时。
+    /// 仅返回输入/输出 token 与耗时均有效、可用于计算 RTF 的记录。
+    /// </summary>
+    public IReadOnlyList<ModelCallRecord> GetRecentSuccessfulSpeechCalls(string? model, int maxCount)
+    {
+        if (maxCount <= 0) return [];
+        var normalizedModel = NormalizeModel(model);
+        lock (_lock)
+        {
+            var result = new List<ModelCallRecord>(maxCount);
+            for (var i = _records.Count - 1; i >= 0 && result.Count < maxCount; i--)
+            {
+                var record = _records[i];
+                if (!record.Success
+                    || !string.Equals(record.Endpoint, EndpointSpeech, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(record.Model, normalizedModel, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (record.InputTokens <= 0 || record.OutputTokens <= 0 || record.LatencyMs <= 0) continue;
+                result.Add(record);
+            }
+            return result;
+        }
+    }
+
     /// <summary>清空全部模型调用记录并立即持久化。</summary>
     public void Reset()
     {

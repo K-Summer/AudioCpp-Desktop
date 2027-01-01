@@ -115,7 +115,7 @@ public sealed class VoiceScanDialog : Window
         };
         _addButton.Click += (_, _) =>
         {
-            SelectedFiles = _items.Where(i => i.CheckBox.IsChecked == true).Select(i => i.File).ToList();
+            SelectedFiles = [.. _items.Where(i => i.CheckBox.IsChecked == true).Select(i => i.File)];
             DialogResult = true;
         };
         buttonsPanel.Children.Add(cancelButton);

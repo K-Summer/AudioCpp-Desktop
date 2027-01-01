@@ -52,13 +52,14 @@ internal static class LocalHttpMp3Proxy
         DeviceUsageService? usage,
         string? deviceIp,
         ModelCallStatsService? modelStats,
+        TtsGenerationWatchdog? generationWatchdog,
         CancellationToken ct)
     {
         var traffic = new ConnectionTraffic(usage, deviceIp);
         try
         {
             await HandleConnectionCoreAsync(
-                client, upstream, log, ffmpegRoot, usage, deviceIp, modelStats, traffic, ct).ConfigureAwait(false);
+                client, upstream, log, ffmpegRoot, usage, deviceIp, modelStats, generationWatchdog, traffic, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -74,6 +75,7 @@ internal static class LocalHttpMp3Proxy
         DeviceUsageService? usage,
         string? deviceIp,
         ModelCallStatsService? modelStats,
+        TtsGenerationWatchdog? generationWatchdog,
         ConnectionTraffic traffic,
         CancellationToken ct)
     {
@@ -194,10 +196,20 @@ internal static class LocalHttpMp3Proxy
             model = TryGetJsonString(json, "model");
             inputText = TryGetJsonString(json, "input") ?? TryGetJsonString(json, "text");
         }
-        call?.ConfigureModel(model, ModelCallTokenEstimator.EstimateTextTokens(inputText));
+        var inputTokens = ModelCallTokenEstimator.EstimateTextTokens(inputText);
+        call?.ConfigureModel(model, inputTokens);
         call?.SetFormat(format);
 
-        if (json is null || format != MediaConverter.Mp3Format)
+        // 流式请求与无法解析 JSON 的请求保持原样透传；非流式生成请求统一读回完整响应以支持超时看门狗
+        var streaming = json is not null && IsStreamingRequest(json);
+        if (streaming && format == MediaConverter.Mp3Format)
+        {
+            await WriteSpeechErrorAsync(
+                400, "invalid_request_error", "mp3_streaming_unsupported", "response_format",
+                "response_format=mp3 only supports non-streaming /v1/audio/speech requests; use response_format=pcm or wav for streaming.").ConfigureAwait(false);
+            return;
+        }
+        if (json is null || streaming)
         {
             var responseTap = call is not null ? new SpeechResponseTap(call, format) : null;
             Action? sendFailed = call is null ? null : () => call.RecordFailure("upstream_send_failed");
@@ -209,15 +221,8 @@ internal static class LocalHttpMp3Proxy
             return;
         }
 
-        if (IsStreamingRequest(json))
-        {
-            await WriteSpeechErrorAsync(
-                400, "invalid_request_error", "mp3_streaming_unsupported", "response_format",
-                "response_format=mp3 only supports non-streaming /v1/audio/speech requests; use response_format=pcm or wav for streaming.").ConfigureAwait(false);
-            return;
-        }
-
-        if (MediaConverter.FindFfmpeg(ffmpegRoot) is null)
+        var isMp3 = format == MediaConverter.Mp3Format;
+        if (isMp3 && MediaConverter.FindFfmpeg(ffmpegRoot) is null)
         {
             log?.Invoke("[MP3] 请求 response_format=mp3，但本机未找到 ffmpeg.exe，无法编码 MP3");
             await WriteSpeechErrorAsync(
@@ -226,24 +231,70 @@ internal static class LocalHttpMp3Proxy
             return;
         }
 
-        json["response_format"] = MediaConverter.WavFormat;
-        var upstreamBody = Encoding.UTF8.GetBytes(json.ToJsonString(JsonOptions));
+        byte[] upstreamBody;
+        if (isMp3)
+        {
+            json["response_format"] = MediaConverter.WavFormat;
+            upstreamBody = Encoding.UTF8.GetBytes(json.ToJsonString(JsonOptions));
+        }
+        else
+        {
+            upstreamBody = body;
+        }
         var requestHead = BuildUpstreamRequestHead(headerData, headerEnd, upstreamBody.Length);
+
+        // 生成超时看门狗：按同一模型近期成功调用的 RTF 与输出/输入 token 比预测本次生成耗时
+        var timeoutPlan = generationWatchdog?.CreatePlan(model, inputTokens);
+        using var timeoutCts = timeoutPlan is not null
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct)
+            : null;
+        if (timeoutCts is not null)
+        {
+            timeoutCts.CancelAfter(TimeSpan.FromMilliseconds(timeoutPlan!.TimeoutMs));
+        }
+        var upstreamCt = timeoutCts?.Token ?? ct;
 
         UpstreamResponse upstreamResponse;
         var sw = Stopwatch.StartNew();
         try
         {
-            await SendAllAsync(upstream, requestHead, null, ct).ConfigureAwait(false);
-            await SendAllAsync(upstream, upstreamBody, null, ct).ConfigureAwait(false);
-            upstreamResponse = await ReadUpstreamResponseAsync(upstream, ct).ConfigureAwait(false);
+            await SendAllAsync(upstream, requestHead, null, upstreamCt).ConfigureAwait(false);
+            await SendAllAsync(upstream, upstreamBody, null, upstreamCt).ConfigureAwait(false);
+            upstreamResponse = await ReadUpstreamResponseAsync(upstream, upstreamCt).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (timeoutCts is not null
+            && timeoutCts.IsCancellationRequested
+            && !ct.IsCancellationRequested)
+        {
+            var elapsedMs = sw.Elapsed.TotalMilliseconds;
+            var timeoutSeconds = timeoutPlan!.TimeoutMs / 1000.0;
+            await WriteSpeechErrorAsync(
+                504, "server_error", "generation_timeout", null,
+                $"Speech generation exceeded the predicted timeout ({timeoutSeconds:F0} s). The server is being restarted and the previous model will be reloaded automatically.").ConfigureAwait(false);
+            generationWatchdog?.NotifyTimeout(
+                model, inputTokens, timeoutPlan, elapsedMs, BuildRecoveryProbePayload(json));
+            return;
         }
         catch (Exception ex)
         {
-            log?.Invoke($"[MP3] 后端响应读取失败: {ex.Message}");
-            await WriteSpeechErrorAsync(
-                502, "server_error", "mp3_upstream_error", "response_format",
-                "Failed to read the WAV response from the speech backend.").ConfigureAwait(false);
+            if (ct.IsCancellationRequested)
+            {
+                call?.RecordFailure("client_disconnected");
+                return;
+            }
+            log?.Invoke($"[{(isMp3 ? "MP3" : "SPEECH")}] 后端响应读取失败: {ex.Message}");
+            if (isMp3)
+            {
+                await WriteSpeechErrorAsync(
+                    502, "server_error", "mp3_upstream_error", "response_format",
+                    "Failed to read the WAV response from the speech backend.").ConfigureAwait(false);
+            }
+            else
+            {
+                await WriteSpeechErrorAsync(
+                    502, "server_error", "speech_upstream_error", null,
+                    "Failed to read the response from the speech backend.").ConfigureAwait(false);
+            }
             return;
         }
 
@@ -254,6 +305,17 @@ internal static class LocalHttpMp3Proxy
                 client, upstreamResponse.StatusCode, upstreamResponse.Reason,
                 upstreamResponse.Headers, upstreamResponse.Body, contentType, null, traffic, ct).ConfigureAwait(false);
             call?.RecordFailure("upstream_error", upstreamResponse.StatusCode);
+            return;
+        }
+
+        if (!isMp3)
+        {
+            // 非流式 WAV 及其他格式：完整读回后原样返回，成功时解析音频时长用于统计
+            var passthroughContentType = FindHeader(upstreamResponse.Headers, "Content-Type") ?? "application/octet-stream";
+            await WriteResponseAsync(
+                client, upstreamResponse.StatusCode, upstreamResponse.Reason,
+                upstreamResponse.Headers, upstreamResponse.Body, passthroughContentType, null, traffic, ct).ConfigureAwait(false);
+            call?.RecordSuccess(format, ResolveResponseDurationSeconds(upstreamResponse, format), upstreamResponse.Body.Length);
             return;
         }
 
@@ -314,6 +376,35 @@ internal static class LocalHttpMp3Proxy
             client, 200, "OK", upstreamResponse.Headers, mp3Bytes,
             MediaConverter.Mp3MimeType, [("X-Audio-Format", MediaConverter.Mp3Format)], traffic, ct).ConfigureAwait(false);
         call?.RecordSuccess(MediaConverter.Mp3Format, mp3DurationSeconds, mp3Bytes.Length);
+    }
+
+    /// <summary>
+    /// 服务恢复测试载荷：沿用触发超时请求的模型、音色与其他参数，替换为短文本并固定输出 WAV，
+    /// 既保证模型可加载，也避免自动测试再次生成超长内容。
+    /// </summary>
+    private static string BuildRecoveryProbePayload(JsonObject json)
+    {
+        var probe = json.DeepClone().AsObject();
+        probe.Remove("stream");
+        probe.Remove("stream_format");
+        var testText = L10n.Get("test.default_text");
+        probe["input"] = testText;
+        if (probe.ContainsKey("text")) probe["text"] = testText;
+        probe["response_format"] = MediaConverter.WavFormat;
+        return probe.ToJsonString(JsonOptions);
+    }
+
+    private static double ResolveResponseDurationSeconds(UpstreamResponse response, string format)
+    {
+        var headerDurationSeconds = ParseAudioDurationHeader(response.Headers);
+        if (format == MediaConverter.WavFormat || MediaConverter.IsWav(response.Body))
+        {
+            if (WavDurationInspector.TryGetDurationSeconds(response.Body, out var bodySeconds) && bodySeconds > 0)
+            {
+                return bodySeconds;
+            }
+        }
+        return headerDurationSeconds;
     }
 
     private static bool IsSpeechRequest(ParsedRequest request)
@@ -1212,6 +1303,7 @@ internal static class LocalHttpMp3Proxy
             500 => "Internal Server Error",
             502 => "Bad Gateway",
             503 => "Service Unavailable",
+            504 => "Gateway Timeout",
             _ => "Error"
         };
     }

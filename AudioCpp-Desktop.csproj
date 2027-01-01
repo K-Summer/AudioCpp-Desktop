@@ -26,6 +26,11 @@
     <!-- 明确 WPF XAML 标记编译项，确保 IDE 与命令行都能生成 InitializeComponent 与命名控件字段 -->
     <ApplicationDefinition Update="App.xaml" Generator="MSBuild:Compile" SubType="Designer" />
     <Page Update="MainWindow.xaml" Generator="MSBuild:Compile" SubType="Form" />
+    <!-- OmniSharp 等仅做静态求值的语言服务看不到 WPF 标记编译动态加入的生成文件，
+         显式纳入 App.g.cs / MainWindow.g.cs 以提供 InitializeComponent 与 XAML 控件字段，
+         重复项在 CoreCompile 前由 DeduplicateGeneratedCompileItems 去除 -->
+    <Compile Include="$(MSBuildProjectDirectory)\obj\$(Configuration)\$(TargetFramework)\App.g.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)\obj\$(Configuration)\$(TargetFramework)\MainWindow.g.cs" />
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\app_icon.png" />
     <EmbeddedResource Include="locales\*.json" />
@@ -36,6 +41,20 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+
+  <!-- 去除显式纳入的 XAML 生成文件与 MarkupCompilePass1 动态输出之间的重复项，避免 CS2002 -->
+  <Target Name="DeduplicateGeneratedCompileItems" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_CompileSnapshot Include="@(Compile)" />
+    </ItemGroup>
+    <RemoveDuplicates Inputs="@(_CompileSnapshot)">
+      <Output TaskParameter="Filtered" ItemName="_CompileDeduplicated" />
+    </RemoveDuplicates>
+    <ItemGroup>
+      <Compile Remove="@(Compile)" />
+      <Compile Include="@(_CompileDeduplicated)" />
+    </ItemGroup>
+  </Target>
 
   <!-- 本地构建（experimental 分支）版本号：日期(yyyy.MMdd) + 当前提交短哈希(7位)，与实验分支 CI 版本号规则一致 -->
   <Target Name="ComputeExperimentalBuildVersion"
