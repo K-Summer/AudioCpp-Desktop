@@ -27,10 +27,13 @@
     <ApplicationDefinition Update="App.xaml" Generator="MSBuild:Compile" SubType="Designer" />
     <Page Update="MainWindow.xaml" Generator="MSBuild:Compile" SubType="Form" />
     <!-- OmniSharp 等仅做静态求值的语言服务看不到 WPF 标记编译动态加入的生成文件，
-         显式纳入 App.g.cs / MainWindow.g.cs 以提供 InitializeComponent 与 XAML 控件字段，
+         显式纳入 App.g.cs / MainWindow.g.cs 以提供 InitializeComponent 与 XAML 控件字段；
+         仅在 IDE/设计时且生成文件已存在时启用，避免 dotnet publish 的 RID 临时工程重复编译；
          重复项在 CoreCompile 前由 DeduplicateGeneratedCompileItems 去除 -->
-    <Compile Include="$(MSBuildProjectDirectory)\obj\$(Configuration)\$(TargetFramework)\App.g.cs" />
-    <Compile Include="$(MSBuildProjectDirectory)\obj\$(Configuration)\$(TargetFramework)\MainWindow.g.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)\obj\$(Configuration)\$(TargetFramework)\App.g.cs"
+             Condition="('$(BuildingInsideVisualStudio)' == 'true' or '$(DesignTimeBuild)' == 'true') and Exists('$(MSBuildProjectDirectory)\obj\$(Configuration)\$(TargetFramework)\App.g.cs')" />
+    <Compile Include="$(MSBuildProjectDirectory)\obj\$(Configuration)\$(TargetFramework)\MainWindow.g.cs"
+             Condition="('$(BuildingInsideVisualStudio)' == 'true' or '$(DesignTimeBuild)' == 'true') and Exists('$(MSBuildProjectDirectory)\obj\$(Configuration)\$(TargetFramework)\MainWindow.g.cs')" />
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\app_icon.png" />
     <EmbeddedResource Include="locales\*.json" />
